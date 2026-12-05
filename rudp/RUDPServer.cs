@@ -285,10 +285,20 @@ namespace rudpLib.rudp
                             LogSystem.WriteErrorLine("[RUDPServer] An error as occured while receiving a packet: ");
                             LogSystem.WriteException(e);
                         }
+                        continue;
                     }
+                    
                     if (!Running) break;
 
-                    HandlePacket(data, remote);
+                    try
+                    {
+                        HandlePacket(data, remote);
+                    }
+                    catch (Exception e)
+                    {
+                        LogSystem.WriteErrorLine("[RUDPServer] An error occurred while handling a packet: ");
+                        LogSystem.WriteException(e);
+                    }
                 }
             })
             {
