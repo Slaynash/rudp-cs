@@ -1,4 +1,5 @@
 ﻿using rudpLib.enums;
+using rudpLib.handlers;
 using rudpLib.utils;
 using System;
 using System.Collections.Generic;
@@ -18,102 +19,81 @@ namespace rudpLib.rudp
         //data:							 type:	 	size:
         //packet type					[byte]		  1
         //sequence id					[short]	 	  2
-        //payload						[byte[]]	<4094
+        //payload						[byte[]]	<1200
 
-        private int port;
+        private int Port { get; init; }
         private UdpClient datagramSocket;
 
         private Thread serverThread;
         private Thread clientDropHandlerThread;
 
-        private bool running = false;
+        public bool Running { get; private set; } = false;
         private bool stopping = false;
         private List<RUDPClient> clients = new List<RUDPClient>();
 
         private Type clientManager;
+
+        private readonly Lock clientsLock = new();
 
 
 
         /* Constructor */
         public RUDPServer(int port)
         {
-		    this.port = port;
+		    this.Port = port;
             //datagramSocket = new DatagramSocket(port);
             datagramSocket = new UdpClient(port);
 
-            startServerThread();
+            StartServerThread();
 
-            initClientDropHandler();
-        }
-
-        /* Getter And Setters */
-        public int GetPort()
-        {
-            return port;
-        }
-
-        public bool IsRunning()
-        {
-            return running;
+            InitClientDropHandler();
         }
 
         public List<RUDPClient> GetConnectedClients()
         {
-            lock(clients) {
-                return new List<RUDPClient>(clients);
+            lock (clientsLock) {
+                return [.. clients];
             }
         }
-        /*
-        public RUDPClient GetClient(String host, int port)
+        
+        public RUDPClient? GetClient(IPEndPoint remote)
         {
-            return GetClient(NetUtils.GetInternetAdress(host), port);
-        }
-        */
-        public RUDPClient GetClient(IPEndPoint remote)
-        {
-            foreach (RUDPClient c in clients)
+            lock (clientsLock)
             {
-                if (c.getRemote().Address.Equals(remote.Address) && c.getRemote().Port == remote.Port)
+                foreach (RUDPClient c in clients)
                 {
-                    return c;
+                    if (c.Remote.Address.Equals(remote.Address) && c.Remote.Port == remote.Port)
+                        return c;
                 }
+                return null;
             }
-            return null;
         }
 
-        public void SetPacketHandler(Type clientManager)
-        {
-            if (clientManager.IsAbstract)
-            { //Class should not be abstract!
-                throw new ArgumentException("Given handler class cannot be an abstract class!");
-            }
-
-            this.clientManager = clientManager;
-        }
+        public void SetPacketHandler<T>() where T : PacketHandler, new() => clientManager = typeof(T);
 
         /* Actions */
         public void Start()
         {
-            if (running) return;
-            running = true;
+            if (Running) return;
+            Running = true;
 
             serverThread.Start();
             clientDropHandlerThread.Start();
 
-            LogSystem.WriteLine("[RUDPServer] Server started on UDP port " + port);
+            LogSystem.WriteLine("[RUDPServer] Server started on UDP port " + Port);
         }
 
         public void Stop()
         {
             LogSystem.WriteLine("Stopping server...");
-            lock(clients){
+            lock (clientsLock)
+            {
                 stopping = true;
                 foreach (RUDPClient client in clients)
-                {
-                    client.disconnect("Server shutting down");
-                }
+                    client.Disconnect("Server shutting down");
             }
             int remainingClients = 0;
+
             LogSystem.WriteLine("Waiting for every clients to disconnect...");
             while (clients.Count != 0)
             {
@@ -124,31 +104,40 @@ namespace rudpLib.rudp
                 }
                 Thread.Sleep(100);
             }
+
             LogSystem.WriteLine("Closing server...");
-            running = false;
+            Running = false;
             datagramSocket.Close();
         }
 
-        public void Kick(IPEndPoint remote)
-        {
-            Kick(remote, "Kicked from server");
-        }
+        public void Kick(IPEndPoint remote) => Kick(remote, "Kicked from server");
 
-        public void Kick(IPEndPoint remote, String reason)
+        public void Kick(IPEndPoint remote, string reason)
         {
-            lock(clients){
-                RUDPClient clientToRemove = null;
+            lock (clientsLock)
+            {
+                RUDPClient? clientToRemove = null;
                 foreach (RUDPClient client in clients)
                 {
-                    if (client.getRemote().Address.Equals(remote.Address) && client.getRemote().Port == remote.Port)
+                    if (client.Remote.Address.Equals(remote.Address) && client.Remote.Port == remote.Port)
                     {
                         clientToRemove = client;
                         break;
                     }
                 }
 
-                byte[] reasonB = Encoding.UTF8.GetBytes(reason);
-                clientToRemove.sendPacket(RUDPConstants.PacketType.DISCONNECT_FROMSERVER, reasonB);
+                if (clientToRemove == null)
+                {
+                    LogSystem.WriteLine("[RUDPServer] Failed to kick client: Client not found: " + remote);
+                    return;
+                }
+
+                int reasonByteCount = Encoding.UTF8.GetByteCount(reason);
+                byte[] packet = new byte[Packet.HEADER_SIZE + reasonByteCount];
+                packet[0] = RUDPConstants.PacketType.DISCONNECT_FROMSERVER;
+                Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, Packet.HEADER_SIZE);
+                clientToRemove.SendPacket(packet.AsSpan());
+
                 clientToRemove.state = ConnectionState.STATE_DISCONNECTED;
 
                 clients.Remove(clientToRemove);
@@ -156,79 +145,98 @@ namespace rudpLib.rudp
         }
 
         /* Helper Methods */
-	    private void handlePacket(byte[] data, IPEndPoint remote){
+	    private void HandlePacket(byte[] data, IPEndPoint remote)
+        {
 		    //Check if packet is not empty
-		    if(data.Length == 0){
+		    if (data.Length == 0)
+            {
 			    LogSystem.WriteLine("[RUDPServer] Empty packet received");
 			    return;
 		    }
 		
 		    //check if packet is an handshake packet
-		    if(data[0] == RUDPConstants.PacketType.HANDSHAKE_START){
+		    if (data[0] == RUDPConstants.PacketType.HANDSHAKE_START)
+            {
 			    //If client is valid, add it to the list and initialize it
 			
-			    if(stopping) {
-				    byte[] error = Encoding.UTF8.GetBytes("Server closing");
-				    byte[] reponse = new byte[error.Length+1];
-				    reponse[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
-				    Array.Copy(error, 0, reponse, 1, error.Length);
-				    sendPacket(reponse, remote);
+			    if (stopping)
+                {
+                    string errorMessage = "Server closing";
+                    Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
+                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
+                    Encoding.UTF8.GetBytes(errorMessage, errorPacket[1..]);
+				    SendPacket(errorPacket, remote);
+                    return;
 			    }
-			    else if(NetUtils.AsInt(data, 1) == RUDPConstants.VERSION_MAJOR && NetUtils.AsInt(data, 5) == RUDPConstants.VERSION_MINOR){//version check
-				
-				    sendPacket(new byte[]{RUDPConstants.PacketType.HANDSHAKE_OK}, remote);
+			    else if (NetUtils.AsInt(data, 1) == RUDPConstants.VERSION_MAJOR && NetUtils.AsInt(data, 5) == RUDPConstants.VERSION_MINOR)//version check
+                {
+                    Span<byte> packet = [RUDPConstants.PacketType.HANDSHAKE_OK];
+                    SendPacket(packet, remote);
 				
 				    RUDPClient rudpclient = new RUDPClient(remote, this, clientManager);
-				    lock(clients) { 
+				    lock (clientsLock)
+                    { 
 					    clients.Add(rudpclient);
 				    }
+
 				    LogSystem.WriteLine("[RUDPServer] Added new client !");
 				    LogSystem.WriteLine("[RUDPServer] Initializing client...");
-				    new Thread(() => { rudpclient.initialize(); }) { Name = "RUDP Client init thread" }.Start();
+				    new Thread(() => { rudpclient.Initialize(); }) { Name = "RUDP Client init thread" }.Start();
 				    return;
 				
 			    }
-			    else {
+			    else
+                {
 				    //Else send HANDSHAKE_ERROR "BAD_VERSION"
 				
-				    byte[] error = Encoding.UTF8.GetBytes("Bad version !");
-				    byte[] reponse = new byte[error.Length+1];
-				    reponse[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
-				    Array.Copy(error, 0, reponse, 1, error.Length);
-				    sendPacket(reponse, remote);
-				
+                    string errorMessage = "Bad version !";
+                    Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
+                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
+                    Encoding.UTF8.GetBytes(errorMessage, errorPacket[1..]);
+                    SendPacket(errorPacket, remote);
+                    return;
 			    }
 		    }
 		
 		    //handle packet in ClientRUDP
-		    RUDPClient clientToRemove = null;
-		    foreach(RUDPClient client in clients) {
-			    if(client.getRemote().Address.Equals(remote.Address) && client.getRemote().Port == remote.Port)
+            RUDPClient? clientToHandle = null;
+            RUDPClient? clientToRemove = null;
+            lock (clientsLock)
+            {
+                foreach (RUDPClient client in clients)
                 {
-				
-				    if(data[0] == RUDPConstants.PacketType.DISCONNECT_FROMCLIENT){
-					    byte[] reason = new byte[data.Length - 3];
-					    Array.Copy(data, 3, reason, 0, reason.Length);
-					
-					    client.disconnected(Encoding.UTF8.GetString(reason));
-					    clientToRemove = client;
-				    }
-				    else{
-					    client.handlePacket(data);
-					    return;
-				    }
-				
-				    break;
-			    }
-		    }
-		    if(clientToRemove != null) {
-			    lock (clients) {
-				    clients.Remove(clientToRemove);
-			    }
-		    }
+                    if (client.Remote.Address.Equals(remote.Address) && client.Remote.Port == remote.Port)
+                    {
+                        if (data[0] == RUDPConstants.PacketType.DISCONNECT_FROMCLIENT)
+                        {
+                            client.Disconnected(Encoding.UTF8.GetString(data.AsSpan(3)));
+                            clientToRemove = client;
+                        }
+                        else
+                            clientToHandle = client;
+                    
+                        break;
+                    }
+                }
+            }
+
+            if (clientToRemove != null)
+                lock (clientsLock)
+                    clients.Remove(clientToRemove);
+            
+            try
+            {
+                clientToHandle?.HandlePacket(data);
+            }
+            catch (Exception e)
+            {
+                LogSystem.WriteErrorLine("[RUDPServer] An error occurred while handling a packet: ");
+                LogSystem.WriteException(e);
+            }
 	    }
 	
-	    internal void sendPacket(byte[] data, IPEndPoint endpoint)
+        [Obsolete]
+	    internal void SendPacket(byte[] data, IPEndPoint endpoint)
         {
             datagramSocket.Send(data, data.Length, endpoint);
             /*
@@ -239,56 +247,82 @@ namespace rudpLib.rudp
 		    } catch (IOException e) {LogSystem.WriteException(e);}
             */
 	    }
+
+        internal void SendPacket(ReadOnlySpan<byte> data, IPEndPoint endpoint)
+        {
+            datagramSocket.Send(data, endpoint);
+        }
 	
-	    internal void Remove(RUDPClient client) {
-		    lock(clients){
+	    internal void Remove(RUDPClient client)
+        {
+		    lock (clientsLock)
 			    clients.Remove(client);
-		    }
 	    }
 	
-	    private void startServerThread() {
-		    serverThread = new Thread(() => {
-				while(running){
-					byte[] data = null;
+	    private void StartServerThread()
+        {
+            serverThread = new Thread(() =>
+            {
+                while (Running)
+                {
+                    byte[] data = null!;
                     //DatagramPacket datagramPacket = new DatagramPacket(buffer, buffer.Length);
 
-                    IPEndPoint remote = new IPEndPoint(IPAddress.Any, port);
-                    try {
+                    IPEndPoint remote = new(IPAddress.Any, Port);
+                    try
+                    {
                         //datagramSocket.receive(datagramPacket);
-                        data = datagramSocket.Receive(ref remote);
-					} catch (SocketException e) {
-						if(running){
-							LogSystem.WriteErrorLine("[RUDPServer] An error as occured while receiving a packet: ");
-							LogSystem.WriteException(e);
-						}
-					}
-					if(!running) break;
-					
-					handlePacket(data, remote);
-				}
-		    });
-            serverThread.Name = "RUDPServer packets receiver";
+                        do
+                        {
+                            data = datagramSocket.Receive(ref remote);
+                        }
+                        while (!remote.Equals(remote));
+                    }
+                    catch (SocketException e)
+                    {
+                        if (Running)
+                        {
+                            LogSystem.WriteErrorLine("[RUDPServer] An error as occured while receiving a packet: ");
+                            LogSystem.WriteException(e);
+                        }
+                    }
+                    if (!Running) break;
+
+                    HandlePacket(data, remote);
+                }
+            })
+            {
+                Name = "RUDPServer packets receiver"
+            };
 
         }
 	
-	    private void initClientDropHandler() {
-		    clientDropHandlerThread = new Thread(() => {
-				while(running){
-					lock(clients){
-						long maxMS = NetUtils.GetTimeMilliseconds()-RUDPConstants.CLIENT_TIMEOUT_TIME_MILLISECONDS;
-						int i=0;
-						while(i<clients.Count){
-							RUDPClient client = clients[i];
-							if(client.lastPacketReceiveTime < maxMS){
-								client.disconnected("Connection timed out");
-							}
-							else i++;
-						}
-					}
-					Thread.Sleep(250);
-				}
-		    });
-            clientDropHandlerThread.Name = "RUDPServer client drop handler";
+	    private void InitClientDropHandler()
+        {
+            clientDropHandlerThread = new Thread(() =>
+            {
+                while (Running)
+                {
+                    lock (clients)
+                    {
+                        long maxMS = NetUtils.GetTimeMilliseconds() - RUDPConstants.CLIENT_TIMEOUT_TIME_MILLISECONDS;
+                        int i = 0;
+                        while (i < clients.Count)
+                        {
+                            RUDPClient client = clients[i];
+                            if (client.lastPacketReceiveTime < maxMS)
+                            {
+                                client.Disconnected("Connection timed out");
+                            }
+                            else i++;
+                        }
+                    }
+                    Thread.Sleep(250);
+                }
+            })
+            {
+                Name = "RUDPServer client drop handler"
+            };
         }
     }
 }

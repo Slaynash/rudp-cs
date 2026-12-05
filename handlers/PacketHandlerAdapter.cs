@@ -1,22 +1,16 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
+﻿namespace rudpLib.handlers;
 
-namespace rudpLib.handlers
+class PacketHandlerAdapter : PacketHandler
 {
-    class PacketHandlerAdapter : PacketHandler
-    {
-        public override void onConnection() {}
+    public override void OnConnection() {}
 
-        public override void onDisconnectedByLocal(string reason) {}
+    public override void OnDisconnectedByLocal(string reason) {}
 
-        public override void onDisconnectedByRemote(string reason) {}
+    public override void OnDisconnectedByRemote(string reason) {}
 
-        public override void onPacketReceived(byte[] data) {}
+    public override void OnPacketReceived(byte[] data) {}
 
-        public override void onReliablePacketReceived(byte[] data) {}
+    public override void OnReliablePacketReceived(byte[] data) {}
 
-        public override void onRemoteStatsReturned(int sentRemote, int sentRemoteR, int receivedRemote, int receivedRemoteR) {}
-    }
+    public override void OnRemoteStatsReturned(int sentRemote, int sentRemoteR, int receivedRemote, int receivedRemoteR) {}
 }

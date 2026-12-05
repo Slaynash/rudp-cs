@@ -1,27 +1,22 @@
 ﻿using rudpLib.rudp;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 
-namespace rudpLib.handlers
+namespace rudpLib.handlers;
+
+public abstract class PacketHandler
 {
-    public abstract class PacketHandler
-    {
-        /* Fields */
-        public RUDPClient rudp;
+    /* Fields */
+    public RUDPClient rudp = null!;
 
-        /* Methods */
-        public abstract void onConnection();
+    /* Methods */
+    public abstract void OnConnection();
 
-        public abstract void onDisconnectedByLocal(String reason);
+    public abstract void OnDisconnectedByLocal(String reason);
 
-        public abstract void onDisconnectedByRemote(String reason);
+    public abstract void OnDisconnectedByRemote(String reason);
 
-        public abstract void onPacketReceived(byte[] data);
+    public abstract void OnPacketReceived(byte[] data);
 
-        public abstract void onReliablePacketReceived(byte[] data);
+    public abstract void OnReliablePacketReceived(byte[] data);
 
-        public abstract void onRemoteStatsReturned(int sentRemote, int sentRemoteR, int receivedRemote, int receivedRemoteR);
-    }
+    public abstract void OnRemoteStatsReturned(int sentRemote, int sentRemoteR, int receivedRemote, int receivedRemoteR);
 }
