@@ -1,4 +1,4 @@
-﻿using rudpLib.utils;
+﻿using System.Buffers.Binary;
 using System.Text;
 
 namespace rudpLib.rudp;
@@ -28,7 +28,7 @@ public abstract class Packet
     /* Constructor */
     public Packet(byte[] data)
     {
-        Header = new PacketHeader(RUDPConstants.IsPacketReliable(data[0]), NetUtils.AsShort(data, 1));
+        Header = new PacketHeader(RUDPConstants.IsPacketReliable(data[0]), BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]));
         payload = data;
     }
 

@@ -1,11 +1,11 @@
-﻿using rudpLib.utils;
+﻿using System.Buffers.Binary;
+using rudpLib.utils;
 
 namespace rudpLib.handlers;
 
 public abstract class OrderedPacketHandler : PacketHandler
 {
-
-    protected PacketQueue reliableQueue = new PacketQueue();
+    protected PacketQueue reliableQueue = new();
     protected short lastHandledSeq = -1;
 
     public override void OnDisconnectedByRemote(String reason)
@@ -22,9 +22,8 @@ public abstract class OrderedPacketHandler : PacketHandler
 
     public override void OnReliablePacketReceived(byte[] data)
     {
-        //Packet packet = new Packet(data) { }; //Parse received packet
-        short sequenceNum = NetUtils.AsShort(data, 1);
-        short expectedSeq = NetUtils.ShortIncrement(lastHandledSeq); //last + 1
+        short sequenceNum = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
+        short expectedSeq = unchecked((short)(lastHandledSeq + 1)); //last + 1
 
         if (NetUtils.SequenceGreaterThan(lastHandledSeq, sequenceNum))
         { // (last > received) == (received < last)
@@ -34,23 +33,40 @@ public abstract class OrderedPacketHandler : PacketHandler
         //Received an unexpected packet? Enqueue and pass
         if (sequenceNum != expectedSeq)
         {
-            reliableQueue.enqueue(data, sequenceNum);
+            reliableQueue.Enqueue(data, sequenceNum);
             return;
         }
 
-        // Handle expected packet
-        OnReliablePacketReceivedOrdered(data);
+        try
+        {
+            // Handle expected packet
+            OnReliablePacketReceivedOrdered(data);
+        }
+        catch (Exception ex)
+        {
+            LogSystem.WriteErrorLine("Exception while handling reliable packet: " + ex.Message);
+        }
 
         lastHandledSeq = sequenceNum;
-        expectedSeq = NetUtils.ShortIncrement(lastHandledSeq);
+        expectedSeq = unchecked((short)(lastHandledSeq + 1));
 
         // Handle every waiting packet
-        while (!reliableQueue.isEmpty() && reliableQueue.peek().sequenceNum == expectedSeq)
+        while (!reliableQueue.IsEmpty() && reliableQueue.Peek()!.sequenceNum == expectedSeq)
         {
-            byte[] data_ = reliableQueue.dequeue().data;
-            OnReliablePacketReceivedOrdered(data_);
+            byte[] data_ = reliableQueue.Dequeue()!.data;
+
+            try
+            {
+                // Handle expected packet
+                OnReliablePacketReceivedOrdered(data_);
+            }
+            catch (Exception ex)
+            {
+                LogSystem.WriteErrorLine("Exception while handling reliable packet: " + ex.Message);
+            }
+
             lastHandledSeq = expectedSeq;
-            expectedSeq = NetUtils.ShortIncrement(lastHandledSeq);
+            expectedSeq = unchecked((short)(lastHandledSeq + 1));
         }
     }
 

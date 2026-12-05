@@ -1,14 +1,10 @@
 ﻿using rudpLib.enums;
 using rudpLib.handlers;
 using rudpLib.utils;
-using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Text;
-using System.Threading;
 
 namespace rudpLib.rudp
 {
@@ -168,7 +164,7 @@ namespace rudpLib.rudp
 				    SendPacket(errorPacket, remote);
                     return;
 			    }
-			    else if (NetUtils.AsInt(data, 1) == RUDPConstants.VERSION_MAJOR && NetUtils.AsInt(data, 5) == RUDPConstants.VERSION_MINOR)//version check
+			    else if (BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[1..]) == RUDPConstants.VERSION_MAJOR && BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[5..]) == RUDPConstants.VERSION_MINOR)//version check
                 {
                     Span<byte> packet = [RUDPConstants.PacketType.HANDSHAKE_OK];
                     SendPacket(packet, remote);

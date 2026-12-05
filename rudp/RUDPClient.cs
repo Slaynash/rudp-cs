@@ -92,14 +92,14 @@ public class RUDPClient
 	private short GetReliablePacketSequence()
 	{
 		short prev = sequenceReliable;
-		sequenceReliable = NetUtils.ShortIncrement(sequenceReliable);
+		sequenceReliable = unchecked((short)(sequenceReliable + 1));
 		return prev;
 	}
 
 	private short GetUnreliablePacketSequence()
 	{
 		short prev = sequenceUnreliable;
-		sequenceUnreliable = NetUtils.ShortIncrement(sequenceUnreliable);
+		sequenceUnreliable = unchecked((short)(sequenceUnreliable + 1));
 		return prev;
 	}
 	
@@ -217,7 +217,7 @@ public class RUDPClient
 		//LogSystem.WriteLine("[RUDPClient] reliable packet sent "+toStringRepresentation(dp)+" - "+timeNS);
 
 		packet[0] = packetType;
-		NetUtils.WriteBytes(packet, 1, seq);
+		BinaryPrimitives.WriteInt16LittleEndian(packet.AsSpan()[1..], seq);
 		Array.Copy(data, 0, packet, 3, data.Length);
 		if(type == ClientType.SERVER_CHILD)
 			server.SendPacket(packet, Remote);
@@ -447,7 +447,7 @@ public class RUDPClient
             SendPacketRaw(ackPacket);
 
 			//save to received packet list
-			short seq = NetUtils.AsShort(data, 1);
+			short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
 			long currentTime = NetUtils.GetTimeMilliseconds();
 			long packetOverTime = currentTime + RUDPConstants.PACKET_STORE_TIME_MILLISECONDS;
 
@@ -488,7 +488,7 @@ public class RUDPClient
 			{
 				for (int i = 0; i < packetsSent.Count; i++)
 				{
-					if (packetsSent[i].seq == NetUtils.AsShort(data, 3))
+					if (packetsSent[i].seq == BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[3..]))
 					{
 						packetsSent.RemoveAt(i);
 						//LogSystem.WriteLine("FOUND AND REMOVED FROM LIST");
@@ -504,7 +504,7 @@ public class RUDPClient
 		}
 		else if (data[0] == RUDPConstants.PacketType.PING_REQUEST)
 		{
-			short seq = NetUtils.AsShort(data, 1);
+			short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
 			if (NetUtils.SequenceGreaterThan(seq, lastPingSeq))
 			{
 				lastPingSeq = seq;
@@ -518,12 +518,11 @@ public class RUDPClient
 		}
 		else if (data[0] == RUDPConstants.PacketType.PING_RESPONSE)
 		{
-			short seq = NetUtils.AsShort(data, 1);
+			short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
 			if(NetUtils.SequenceGreaterThan(seq, lastPingSeq))
 			{
 				lastPingSeq = seq;
-				Latency = (int) (NetUtils.GetTimeMilliseconds() - NetUtils.AsLong(data, 3));
-				if(Latency < 5) Latency = 5;
+				Latency = (int) (NetUtils.GetTimeMilliseconds() - BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan()[3..]));
 			}
 			//LogSystem.WriteLine("latency: "+latency+"ms");
 			return;
@@ -570,10 +569,10 @@ public class RUDPClient
 		}
 		else if (data[0] == RUDPConstants.PacketType.PACKETSSTATS_RESPONSE)
 		{
-			int sentRemote = NetUtils.AsInt(data, 3);
-			int sentRemoteR = NetUtils.AsInt(data, 7);
-			int receivedRemote = NetUtils.AsInt(data, 11);
-			int receivedRemoteR = NetUtils.AsInt(data, 15);
+			int sentRemote      = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[3..]);
+			int sentRemoteR     = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[7..]);
+			int receivedRemote  = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[11..]);
+			int receivedRemoteR = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[15..]);
 			packetHandler.OnRemoteStatsReturned(sentRemote, sentRemoteR, receivedRemote, receivedRemoteR);
 		}
 		else if (packetHandler != null)
