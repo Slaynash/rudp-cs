@@ -5,7 +5,7 @@ namespace rudpLib.handlers;
 public abstract class PacketHandler
 {
     /* Fields */
-    protected internal RUDPClient rudp = null!;
+    protected internal RUDPClient Client { get; internal set; } = null!;
 
     /* Methods */
     protected internal abstract void OnConnection();

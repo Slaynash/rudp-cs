@@ -92,7 +92,7 @@ public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
             throw new OverflowException("Too many pending packets");
         short seq = sentSequenceNumber++;
         BinaryPrimitives.WriteInt16LittleEndian(headerData, seq);
-        packetsWaitingForAck.Add(new ReliablePacket(seq, NetUtils.GetTimeMilliseconds(), GetRawPacket(), client.Latency));
+        packetsWaitingForAck.Add(new ReliablePacket(seq, NetUtils.GetTimeMilliseconds(), GetRawPacket(), Client.Latency));
         DispatchOutgoingPacket();
     }
 
@@ -108,7 +108,7 @@ public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
         base.Tick();
 
         long currentTime = NetUtils.GetTimeMilliseconds();
-        long nextResendTime = currentTime + (client.Latency * 2) + MIN_RESEND_INTERVAL;
+        long nextResendTime = currentTime + (Client.Latency * 2) + MIN_RESEND_INTERVAL;
         for (int i = 0; i < packetsWaitingForAck.Count; i++)
         {
             ReliablePacket rpacket = packetsWaitingForAck[i];

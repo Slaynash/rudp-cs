@@ -26,14 +26,14 @@ public class RUDPClient
     private readonly ClientType type = ClientType.NORMAL_CLIENT;
 	private readonly RUDPServer server = null!;
 
-	internal IPEndPoint Remote { get; init; }
+	public IPEndPoint Remote { get; init; }
 
 	internal long lastPacketReceiveTime;
 	private long lastPingSentTime = 0;
 	private long lastReceivedPingTime = 0;
 	public ConnectionState state = ConnectionState.STATE_DISCONNECTED;
 	private UdpClient? socket;
-	private PacketHandler? packetHandler;
+	public PacketHandler? PacketHandler { get; internal set; }
 	private Type? packetHandlerClass;
 
 	private Thread? receiveThread;
@@ -72,11 +72,14 @@ public class RUDPClient
 
 		this.protocolLayerStackTypes = protocolLayerStack;
 		if (protocolLayerStack.Length != 0)
+		{
             this.rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(protocolLayerStack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
+			this.rootProtocolLayer.Client = this;
+		}
 
 		PacketHandler handler = (PacketHandler?)Activator.CreateInstance(clientManager, true) ?? throw new IOException("Unable to create packet handler instance");
-		this.packetHandler = handler;
-		this.packetHandler.rudp = this;
+		this.PacketHandler = handler;
+		this.PacketHandler.Client = this;
 
 		lastPacketReceiveTime = NetUtils.GetTimeMilliseconds();
 
@@ -99,7 +102,10 @@ public class RUDPClient
 		}
 		protocolLayerStackTypes = stack;
 		if (stack.Length != 0)
+		{
 			rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(stack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
+			rootProtocolLayer.Client = this;
+		}
 	}
 	
 
@@ -111,8 +117,8 @@ public class RUDPClient
 		if(state == ConnectionState.STATE_DISCONNECTING) { LogSystem.WriteLine("[RUDPClient] Client currently disconnecting !"); return; }
 	
 		if (packetHandlerClass == null) throw new InvalidOperationException("Unable to connect without packet handler");
-		packetHandler = (PacketHandler)Activator.CreateInstance(packetHandlerClass, true)!;
-		packetHandler.rudp = this;
+		PacketHandler = (PacketHandler)Activator.CreateInstance(packetHandlerClass, true)!;
+		PacketHandler.Client = this;
 		
 		socket = new UdpClient(Remote.AddressFamily);
 		socket.Client.SendTimeout = RUDPConstants.CLIENT_TIMEOUT_TIME;
@@ -184,7 +190,7 @@ public class RUDPClient
 		if (type == ClientType.SERVER_CHILD)
 			server?.Remove(this);
 
-		packetHandler?.OnDisconnectedByLocal(reason);
+		PacketHandler?.OnDisconnectedByLocal(reason);
 	}
 
 	internal void SendRaw(ReadOnlySpan<byte> data)
@@ -201,11 +207,11 @@ public class RUDPClient
 	/* Helper Methods */
 	internal void Initialize()
 	{
-		if (packetHandler == null)
+		if (PacketHandler == null)
 			throw new InvalidOperationException("PacketHandler is not set"); // This is ran by the server and should not happen.
 		
 		state = ConnectionState.STATE_CONNECTED;
-		packetHandler.OnConnection();
+		PacketHandler.OnConnection();
 	}
 
 	private void Receive(ref byte[] data, ref IPEndPoint remote)
@@ -306,7 +312,7 @@ public class RUDPClient
 	internal void Disconnected(string reason)
 	{
 		state = ConnectionState.STATE_DISCONNECTED;
-		packetHandler?.OnDisconnectedByRemote(reason);
+		PacketHandler?.OnDisconnectedByRemote(reason);
 		if (type == ClientType.SERVER_CHILD) server.Remove(this);
 	}
 
@@ -440,11 +446,11 @@ public class RUDPClient
 		}
 		else
 		{
-			packetHandler!.OnPacketReceived(packet.Id, packet.Payload);
+			PacketHandler!.OnPacketReceived(packet.Id, packet.Payload);
 		}
 	}
 
-	internal void DispatchOutgoingPacket(Packet packet, ProtocolLayerBase? currentLayer)
+	public void DispatchOutgoingPacket(Packet packet, ProtocolLayerBase? currentLayer)
 	{
 		if (currentLayer == null && (currentLayer = rootProtocolLayer) != null)
 		{

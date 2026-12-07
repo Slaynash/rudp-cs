@@ -4,7 +4,7 @@ public abstract class ProtocolLayerBase
 {
     // public enum MultiplexMode { None, In, Out, Bidirectional }
 
-    internal RUDPClient client = null!;
+    protected internal RUDPClient Client {get; internal set; } = null!;
     internal ProtocolLayerBase? parentLayer;
     internal ProtocolLayerBase? defaultChildLayer;
     internal int depth = 0;
@@ -24,36 +24,37 @@ public abstract class ProtocolLayerBase
 
     protected internal ProtocolLayerBase? InstantiateChildLayer()
     {
-        Type childType = client.GetChildProtocolLayerType(this);
+        Type childType = Client.GetChildProtocolLayerType(this);
         if (childType == null)
             return null;
         ProtocolLayerBase childLayer = (ProtocolLayerBase)Activator.CreateInstance(childType)!;
         childLayer.parentLayer = this;
         childLayer.depth = depth + 1;
+        childLayer.Client = Client;
         return childLayer;
     }
 
     protected internal Packet GetRawPacket()
     {
-        return client.GetCurrentPacket();
+        return Client.GetCurrentPacket();
     }
 
     protected internal void DispatchIncomingPacket(Packet? packet = null)
     {
         if (packet == null)
-            packet = client.GetCurrentPacket();
+            packet = Client.GetCurrentPacket();
         
         ProtocolLayerBase? targetLayer = GetChildUnfilteredProtocolLayerFor((Packet)packet);
 
         if (packet == null)
             throw new Exception(nameof(packet) + " is null");
 
-        client.DispatchIncomingPacket((Packet)packet, targetLayer);
+        Client.DispatchIncomingPacket((Packet)packet, targetLayer);
     }
 
     protected internal void DispatchOutgoingPacket(Packet packet)
     {
-        client.DispatchOutgoingPacket(packet, this);
+        Client.DispatchOutgoingPacket(packet, this);
     }
 
     protected internal void DispatchOutgoingPacket()
