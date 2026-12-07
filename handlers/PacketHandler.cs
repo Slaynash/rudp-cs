@@ -5,14 +5,14 @@ namespace rudpLib.handlers;
 public abstract class PacketHandler
 {
     /* Fields */
-    public RUDPClient rudp = null!;
+    protected internal RUDPClient rudp = null!;
 
     /* Methods */
-    public abstract void OnConnection();
+    protected internal abstract void OnConnection();
 
-    public abstract void OnDisconnectedByLocal(String reason);
+    protected internal abstract void OnDisconnectedByLocal(string reason);
 
-    public abstract void OnDisconnectedByRemote(String reason);
+    protected internal abstract void OnDisconnectedByRemote(string reason);
 
-    public abstract void OnPacketReceived(byte[] data);
+    protected internal abstract void OnPacketReceived(byte id, ReadOnlySpan<byte> payload);
 }

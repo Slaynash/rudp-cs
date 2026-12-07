@@ -1,48 +1,37 @@
-﻿using System.Buffers.Binary;
-using System.Text;
+﻿namespace rudpLib.rudp;
 
-namespace rudpLib.rudp;
-
-public abstract class Packet
+public struct Packet
 {
-    public static readonly int HEADER_SIZE = 3;
+    private byte[] rawPayload;
+    private int headerDataSize = -1;
 
-    private class PacketHeader(bool isReliable, short sequanceNo)
+    internal readonly byte[] Raw => rawPayload;
+    public readonly byte Id => rawPayload[0];
+    public ref byte LayerFlags => ref rawPayload[1];
+    public readonly Span<byte> HeaderData => rawPayload.AsSpan(2, headerDataSize);
+    public readonly ReadOnlySpan<byte> Payload => rawPayload.AsSpan(2 + headerDataSize);
+
+    internal int HeaderWritePointer { get; set; }
+
+    internal Packet(byte[] data, int headerDataSize)
     {
-        public bool IsReliable { get; init; } = isReliable;
-        public short SequanceNo { get; init; } = sequanceNo;
-
-        public override string ToString()
-        {
-            StringBuilder sb = new StringBuilder();
-            sb.Append("Reliable:" + IsReliable + ", ");
-            sb.Append("SequenceNo:" + SequanceNo);
-            return sb.ToString();
-        }
+        rawPayload = data;
+        this.headerDataSize = headerDataSize;
+        HeaderWritePointer = headerDataSize;
     }
 
-    /* Fields*/
-    private PacketHeader Header { get; init; }
-    private readonly byte[] payload;
-
-    /* Constructor */
-    public Packet(byte[] data)
+    internal Packet(byte[] data, RUDPClient client)
     {
-        Header = new PacketHeader(RUDPConstants.IsPacketReliable(data[0]), BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]));
-        payload = data;
+        rawPayload = data;
+        this.headerDataSize = client.GetHeaderDataSize(this);
+        HeaderWritePointer = headerDataSize;
     }
 
-    public ReadOnlySpan<byte> GetPayload() => payload.AsSpan(HEADER_SIZE, payload.Length - HEADER_SIZE);
-
-    /* Overrides */
-    public override string ToString()
+    public void SetPayload(ReadOnlySpan<byte> payload)
     {
-        StringBuilder sb = new StringBuilder();
-        sb.Append("h{");
-        sb.Append(Header);
-        sb.Append("} p{");
-        sb.Append(BitConverter.ToString(payload, HEADER_SIZE));
-        sb.Append("}");
-        return sb.ToString();
+        if (payload.Length + headerDataSize + 2 > rawPayload.Length)
+            rawPayload = new byte[payload.Length + headerDataSize + 2];
+
+        payload.CopyTo(rawPayload.AsSpan(2 + headerDataSize));
     }
 }

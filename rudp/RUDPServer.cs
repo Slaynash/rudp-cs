@@ -14,14 +14,15 @@ namespace rudpLib.rudp
         //
         //data:							 type:	 	size:
         //packet type					[byte]		  1
-        //sequence id					[short]	 	  2
-        //payload						[byte[]]	<1200
+        //layers bitfield				[byte]	 	  1
+        //layers headers				[variable]
+        //payload						[variable]
 
         private readonly int port;
         private readonly UdpClient datagramSocket;
 
         private Thread serverThread = null!;
-        private Thread clientDropHandlerThread = null!;
+        private Thread tickThread = null!;
 
         public bool Running { get; private set; } = false;
         private bool stopping = false;
@@ -30,6 +31,10 @@ namespace rudpLib.rudp
         private Type? clientManager;
 
         private readonly Lock clientsLock = new();
+
+        private Type[] clientProtocolLayerStack = null!;
+        
+        private long lastReapTime = 0;
 
 
 
@@ -41,9 +46,11 @@ namespace rudpLib.rudp
             datagramSocket.Client.DualMode = true;
             datagramSocket.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, port));
 
-            StartServerThread();
+            clientProtocolLayerStack = RUDPClient.DefaultProtocolLayerStack;
 
-            InitClientDropHandler();
+            SetupServerThread();
+
+            InitTickThread();
         }
 
         public List<RUDPClient> GetConnectedClients()
@@ -68,6 +75,19 @@ namespace rudpLib.rudp
 
         public void SetPacketHandler<T>() where T : PacketHandler, new() => clientManager = typeof(T);
 
+        public void SetClientProtocolLayerStack(Type[] stack)
+        {
+            foreach (Type t in stack)
+            {
+                if (!typeof(ProtocolLayerBase).IsAssignableFrom(t))
+                    throw new ArgumentException("All types in the stack must inherit from ProtocolLayerBase");
+
+                if (t.IsAbstract || t.GetConstructor(Type.EmptyTypes) == null)
+                    throw new ArgumentException("All types in the stack must have a parameterless constructor");
+            }
+            clientProtocolLayerStack = stack;
+        }
+
         /* Actions */
         public void Start()
         {
@@ -79,7 +99,7 @@ namespace rudpLib.rudp
             Running = true;
 
             serverThread.Start();
-            clientDropHandlerThread.Start();
+            tickThread.Start();
 
             LogSystem.WriteLine("[RUDPServer] Server started on UDP port " + port);
         }
@@ -120,10 +140,9 @@ namespace rudpLib.rudp
                 }
 
                 int reasonByteCount = Encoding.UTF8.GetByteCount(reason);
-                byte[] packet = new byte[Packet.HEADER_SIZE + reasonByteCount];
-                packet[0] = RUDPConstants.PacketType.DISCONNECT;
-                Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, Packet.HEADER_SIZE);
-                clientToRemove.Send(packet.AsSpan());
+                byte[] packet = new byte[1 + reasonByteCount];
+                Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, 1);
+                clientToRemove.SendRaw(packet.AsSpan());
 
                 clientToRemove.state = ConnectionState.STATE_DISCONNECTED;
 
@@ -142,25 +161,32 @@ namespace rudpLib.rudp
 		    }
 		
 		    //check if packet is an handshake packet
-		    if (data[0] == RUDPConstants.PacketType.HANDSHAKE_START)
+		    if (data[0] == RUDPConstants.PacketType.HANDSHAKE)
             {
 			    //If client is valid, add it to the list and initialize it
+
+                if (data.Length < 9)
+                {
+                    LogSystem.WriteLine("[RUDPServer] Invalid handshake packet length");
+                    return;
+                }
 			
 			    if (stopping)
                 {
                     string errorMessage = "Server closing";
                     Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
-                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
-                    Encoding.UTF8.GetBytes(errorMessage, errorPacket[1..]);
-				    Send(errorPacket, remote);
+                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE;
+                    errorPacket[1] = (byte)HandshakeStatus.ERROR_CLOSING;
+                    Encoding.UTF8.GetBytes(errorMessage, errorPacket[2..]);
+				    SendRaw(errorPacket, remote);
                     return;
 			    }
 			    else if (BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[1..]) == RUDPConstants.VERSION_MAJOR && BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[5..]) == RUDPConstants.VERSION_MINOR)//version check
                 {
-                    Span<byte> packet = [RUDPConstants.PacketType.HANDSHAKE_OK];
-                    Send(packet, remote);
+                    Span<byte> packet = [RUDPConstants.PacketType.HANDSHAKE, (byte)HandshakeStatus.OK];
+                    SendRaw(packet, remote);
 				
-				    RUDPClient rudpclient = new(remote, this, clientManager!);
+				    RUDPClient rudpclient = new(remote, this, clientManager!, clientProtocolLayerStack!);
 				    lock (clientsLock)
                     { 
 					    clients.Add(rudpclient);
@@ -176,11 +202,12 @@ namespace rudpLib.rudp
                 {
 				    //Else send HANDSHAKE_ERROR "BAD_VERSION"
 				
-                    string errorMessage = "Bad version !";
+                    string errorMessage = "Bad Version";
                     Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
-                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
-                    Encoding.UTF8.GetBytes(errorMessage, errorPacket[1..]);
-                    Send(errorPacket, remote);
+                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE;
+                    errorPacket[1] = (byte)HandshakeStatus.ERROR_BAD_VERSION;
+                    Encoding.UTF8.GetBytes(errorMessage, errorPacket[2..]);
+                    SendRaw(errorPacket, remote);
                     return;
 			    }
 		    }
@@ -222,7 +249,7 @@ namespace rudpLib.rudp
             }
 	    }
 
-        internal void Send(ReadOnlySpan<byte> data, IPEndPoint endpoint)
+        internal void SendRaw(ReadOnlySpan<byte> data, IPEndPoint endpoint)
         {
             datagramSocket.Send(data, endpoint);
         }
@@ -233,15 +260,13 @@ namespace rudpLib.rudp
 			    clients.Remove(client);
 	    }
 	
-	    private void StartServerThread()
+	    private void SetupServerThread()
         {
             serverThread = new Thread(() =>
             {
                 while (Running)
                 {
                     byte[] data = null!;
-                    //DatagramPacket datagramPacket = new DatagramPacket(buffer, buffer.Length);
-
                     IPEndPoint remote = new(IPAddress.Any, port);
                     try
                     {
@@ -276,31 +301,65 @@ namespace rudpLib.rudp
 
         }
 	
-	    private void InitClientDropHandler()
+	    private void InitTickThread()
         {
-            clientDropHandlerThread = new Thread(() =>
+            tickThread = new Thread(() =>
             {
                 while (Running)
                 {
-                    lock (clientsLock)
-                    {
-                        long maxMS = NetUtils.GetTimeMilliseconds() - RUDPConstants.CLIENT_TIMEOUT_TIME_MILLISECONDS;
-                        for (int i = 0; i < clients.Count; i++)
-                        {
-                            RUDPClient client = clients[i];
-                            if (client.lastPacketReceiveTime < maxMS)
-                            {
-                                client.Disconnected("Connection timed out");
-                                i--;
-                            }
-                        }
-                    }
-                    Thread.Sleep(250);
+                    TickReaper();
+                    TickClientsProtocolLayers();
+
+                    Thread.Sleep(1000 / 30); // Max 30tps
                 }
             })
             {
                 Name = "RUDPServer client drop handler"
             };
+        }
+
+        private void TickReaper()
+        {
+            long currentTime = NetUtils.GetTimeMilliseconds();
+            if (lastReapTime > currentTime - RUDPConstants.REAP_INTERVAL)
+                return;
+            lastReapTime = currentTime;
+
+            try
+            {
+                long maxMS = NetUtils.GetTimeMilliseconds() - RUDPConstants.CLIENT_TIMEOUT_TIME_MILLISECONDS;
+                for (int i = 0; i < clients.Count; i++)
+                {
+                    RUDPClient client = clients[i];
+                    if (client.lastPacketReceiveTime < maxMS)
+                    {
+                        client.Disconnected("Connection timed out");
+                        i--;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                LogSystem.WriteErrorLine("[RUDPServer] An error occurred in TickReaper: ");
+                LogSystem.WriteException(e);
+            }
+        }
+
+        private void TickClientsProtocolLayers()
+        {
+            try
+            {
+                for (int i = 0; i < clients.Count; i++)
+                {
+                    RUDPClient client = clients[i];
+                    client.TickProtocolLayers();
+                }
+            }
+            catch (Exception e)
+            {
+                LogSystem.WriteErrorLine("[RUDPServer] An error occurred in TickClientsProtocolLayers: ");
+                LogSystem.WriteException(e);
+            }
         }
     }
 }

@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-
-namespace rudpLib
+﻿namespace rudpLib
 {
     public sealed class RUDPConstants
     {
@@ -28,19 +23,18 @@ namespace rudpLib
         public const int VERSION_MAJOR = 1;
         public const int VERSION_MINOR = 0;
 
+        public const long REAP_INTERVAL = 1000L;
         public const int PING_INTERVAL = 1000;
 
         public static class PacketType
         {
-            public static readonly byte HANDSHAKE_START       = CreatePacketType( 0, false);
-            public static readonly byte HANDSHAKE_OK          = CreatePacketType( 2, true);
-            public static readonly byte HANDSHAKE_ERROR       = CreatePacketType( 3, false);
-            public static readonly byte PING                  = CreatePacketType( 4, false);
-            public static readonly byte DISCONNECT            = CreatePacketType( 5, false);
-            public static readonly byte ACK                   = CreatePacketType( 6, false);
+            public static readonly byte HANDSHAKE             = CreatePacketType( 0, false);
+            public static readonly byte PING                  = CreatePacketType( 1, false);
+            public static readonly byte DISCONNECT            = CreatePacketType( 2, false);
+            public static readonly byte ACK                   = CreatePacketType( 3, false);
         }
 
-        public const int RESERVED_PACKET_COUNT = 7;
+        public const int RESERVED_PACKET_COUNT = 6;
 
         private static byte CreatePacketType(byte id, bool reliable)
         {

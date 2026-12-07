@@ -1,0 +1,73 @@
+namespace rudpLib.rudp;
+
+public abstract class ProtocolLayerBase
+{
+    // public enum MultiplexMode { None, In, Out, Bidirectional }
+
+    internal RUDPClient client = null!;
+    internal ProtocolLayerBase? parentLayer;
+    internal ProtocolLayerBase? defaultChildLayer;
+    internal int depth = 0;
+
+    protected internal abstract bool ShouldIncludeInPacket(Packet packet);
+    protected internal abstract int HeaderDataSize { get; }
+    protected internal virtual ProtocolLayerBase? DefaultChildLayer => defaultChildLayer ??= InstantiateChildLayer();
+    protected internal virtual ProtocolLayerBase? GetChildUnfilteredProtocolLayerFor(Packet packet) => DefaultChildLayer;
+
+    protected internal abstract void ProcessReceive(byte packetType, ReadOnlySpan<byte> headerData, ReadOnlySpan<byte> payload);
+    protected internal abstract void ProcessSend(Span<byte> headerData, ReadOnlySpan<byte> payload);
+
+    protected internal virtual void Tick()
+    {
+        defaultChildLayer?.Tick();
+    }
+
+    protected internal ProtocolLayerBase? InstantiateChildLayer()
+    {
+        Type childType = client.GetChildProtocolLayerType(this);
+        if (childType == null)
+            return null;
+        ProtocolLayerBase childLayer = (ProtocolLayerBase)Activator.CreateInstance(childType)!;
+        childLayer.parentLayer = this;
+        childLayer.depth = depth + 1;
+        return childLayer;
+    }
+
+    protected internal Packet GetRawPacket()
+    {
+        return client.GetCurrentPacket();
+    }
+
+    protected internal void DispatchIncomingPacket(Packet? packet = null)
+    {
+        if (packet == null)
+            packet = client.GetCurrentPacket();
+        
+        ProtocolLayerBase? targetLayer = GetChildUnfilteredProtocolLayerFor((Packet)packet);
+
+        if (packet == null)
+            throw new Exception(nameof(packet) + " is null");
+
+        client.DispatchIncomingPacket((Packet)packet, targetLayer);
+    }
+
+    protected internal void DispatchOutgoingPacket(Packet packet)
+    {
+        client.DispatchOutgoingPacket(packet, this);
+    }
+
+    protected internal void DispatchOutgoingPacket()
+    {
+        DispatchOutgoingPacket(GetRawPacket());
+    }
+
+    protected internal void DispatchOutgoingPacket(ReadOnlySpan<byte> payload)
+    {
+        if (GetRawPacket().Payload != payload)
+        {
+            GetRawPacket().SetPayload(payload);
+        }
+
+        DispatchOutgoingPacket();
+    }
+}
