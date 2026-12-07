@@ -17,15 +17,15 @@ namespace rudpLib.rudp
         //sequence id					[short]	 	  2
         //payload						[byte[]]	<1200
 
-        private int Port { get; init; }
-        private UdpClient datagramSocket;
+        private readonly int port;
+        private readonly UdpClient datagramSocket;
 
         private Thread serverThread = null!;
         private Thread clientDropHandlerThread = null!;
 
         public bool Running { get; private set; } = false;
         private bool stopping = false;
-        private List<RUDPClient> clients = new List<RUDPClient>();
+        private readonly List<RUDPClient> clients = [];
 
         private Type? clientManager;
 
@@ -36,9 +36,10 @@ namespace rudpLib.rudp
         /* Constructor */
         public RUDPServer(int port)
         {
-		    this.Port = port;
-            //datagramSocket = new DatagramSocket(port);
-            datagramSocket = new UdpClient(port);
+		    this.port = port;
+            datagramSocket = new UdpClient(AddressFamily.InterNetworkV6);
+            datagramSocket.Client.DualMode = true;
+            datagramSocket.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, port));
 
             StartServerThread();
 
@@ -71,38 +72,28 @@ namespace rudpLib.rudp
         public void Start()
         {
             if (Running) return;
+            
+            if (clientManager == null)
+                throw new InvalidOperationException("PacketHandler is not set");
+
             Running = true;
 
             serverThread.Start();
             clientDropHandlerThread.Start();
 
-            LogSystem.WriteLine("[RUDPServer] Server started on UDP port " + Port);
+            LogSystem.WriteLine("[RUDPServer] Server started on UDP port " + port);
         }
 
         public void Stop()
         {
             LogSystem.WriteLine("Stopping server...");
+            Running = false;
             lock (clientsLock)
             {
                 stopping = true;
                 foreach (RUDPClient client in clients)
                     client.Disconnect("Server shutting down");
             }
-            int remainingClients = 0;
-
-            LogSystem.WriteLine("Waiting for every clients to disconnect...");
-            while (clients.Count != 0)
-            {
-                if (clients.Count != remainingClients)
-                {
-                    remainingClients = clients.Count;
-                    LogSystem.WriteLine(remainingClients + " client remaining...");
-                }
-                Thread.Sleep(100);
-            }
-
-            LogSystem.WriteLine("Closing server...");
-            Running = false;
             datagramSocket.Close();
         }
 
@@ -132,7 +123,7 @@ namespace rudpLib.rudp
                 byte[] packet = new byte[Packet.HEADER_SIZE + reasonByteCount];
                 packet[0] = RUDPConstants.PacketType.DISCONNECT;
                 Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, Packet.HEADER_SIZE);
-                clientToRemove.SendPacket(packet.AsSpan());
+                clientToRemove.Send(packet.AsSpan());
 
                 clientToRemove.state = ConnectionState.STATE_DISCONNECTED;
 
@@ -161,13 +152,13 @@ namespace rudpLib.rudp
                     Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
                     errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
                     Encoding.UTF8.GetBytes(errorMessage, errorPacket[1..]);
-				    SendPacket(errorPacket, remote);
+				    Send(errorPacket, remote);
                     return;
 			    }
 			    else if (BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[1..]) == RUDPConstants.VERSION_MAJOR && BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[5..]) == RUDPConstants.VERSION_MINOR)//version check
                 {
                     Span<byte> packet = [RUDPConstants.PacketType.HANDSHAKE_OK];
-                    SendPacket(packet, remote);
+                    Send(packet, remote);
 				
 				    RUDPClient rudpclient = new(remote, this, clientManager!);
 				    lock (clientsLock)
@@ -189,7 +180,7 @@ namespace rudpLib.rudp
                     Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
                     errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE_ERROR;
                     Encoding.UTF8.GetBytes(errorMessage, errorPacket[1..]);
-                    SendPacket(errorPacket, remote);
+                    Send(errorPacket, remote);
                     return;
 			    }
 		    }
@@ -230,21 +221,8 @@ namespace rudpLib.rudp
                 LogSystem.WriteException(e);
             }
 	    }
-	
-        [Obsolete]
-	    internal void SendPacket(byte[] data, IPEndPoint endpoint)
-        {
-            datagramSocket.Send(data, data.Length, endpoint);
-            /*
-		    DatagramPacket packet = new DatagramPacket(data, data.length, address, port);
-            packet.setData(data);
-            try {
-			    datagramSocket.send(packet);
-		    } catch (IOException e) {LogSystem.WriteException(e);}
-            */
-	    }
 
-        internal void SendPacket(ReadOnlySpan<byte> data, IPEndPoint endpoint)
+        internal void Send(ReadOnlySpan<byte> data, IPEndPoint endpoint)
         {
             datagramSocket.Send(data, endpoint);
         }
@@ -264,15 +242,10 @@ namespace rudpLib.rudp
                     byte[] data = null!;
                     //DatagramPacket datagramPacket = new DatagramPacket(buffer, buffer.Length);
 
-                    IPEndPoint remote = new(IPAddress.Any, Port);
+                    IPEndPoint remote = new(IPAddress.Any, port);
                     try
                     {
-                        //datagramSocket.receive(datagramPacket);
-                        do
-                        {
-                            data = datagramSocket.Receive(ref remote);
-                        }
-                        while (!remote.Equals(remote));
+                        data = datagramSocket.Receive(ref remote);
                     }
                     catch (SocketException e)
                     {
@@ -309,18 +282,17 @@ namespace rudpLib.rudp
             {
                 while (Running)
                 {
-                    lock (clients)
+                    lock (clientsLock)
                     {
                         long maxMS = NetUtils.GetTimeMilliseconds() - RUDPConstants.CLIENT_TIMEOUT_TIME_MILLISECONDS;
-                        int i = 0;
-                        while (i < clients.Count)
+                        for (int i = 0; i < clients.Count; i++)
                         {
                             RUDPClient client = clients[i];
                             if (client.lastPacketReceiveTime < maxMS)
                             {
                                 client.Disconnected("Connection timed out");
+                                i--;
                             }
-                            else i++;
                         }
                     }
                     Thread.Sleep(250);

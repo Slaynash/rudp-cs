@@ -114,7 +114,7 @@ public class RUDPClient
 			handshakePacket[0] = RUDPConstants.PacketType.HANDSHAKE_START;
 			BinaryPrimitives.WriteInt32LittleEndian(handshakePacket[1..], RUDPConstants.VERSION_MAJOR);
 			BinaryPrimitives.WriteInt32LittleEndian(handshakePacket[5..], RUDPConstants.VERSION_MINOR);
-			SendPacketRaw(handshakePacket);
+			SendRaw_Internal(handshakePacket);
 
 			//Receive handshake response packet
 			byte[] data;
@@ -168,7 +168,7 @@ public class RUDPClient
 		Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, Packet.HEADER_SIZE);
 		
 		packet[0] = RUDPConstants.PacketType.DISCONNECT;
-		SendPacketRaw(packet.AsSpan());
+		SendRaw_Internal(packet.AsSpan());
 
 		if (type == ClientType.SERVER_CHILD)
 		{
@@ -183,7 +183,7 @@ public class RUDPClient
 		packetHandler?.OnDisconnectedByLocal(reason);
 	}
 
-	public void SendPacket(Span<byte> payloadWithHeader)
+	public void Send(Span<byte> payloadWithHeader)
 	{
 		if (state == ConnectionState.STATE_DISCONNECTED)
 			return;
@@ -199,22 +199,22 @@ public class RUDPClient
 			lock (sendLock)
 				packetsSent.Add(new ReliablePacket(seq, timeMS, payloadWithHeader.ToArray(), Latency));
 			SentReliable++;
-			SendPacketRaw(payloadWithHeader);
+			SendRaw_Internal(payloadWithHeader);
 		}
 		else
 		{
 			payloadWithHeader[2] = packetType; // In-place shift the packet type to the correct position for unreliable packets
-			SendPacketRaw(payloadWithHeader[2..]);
+			SendRaw_Internal(payloadWithHeader[2..]);
 		}
 	}
 
-	private void SendPacketRaw(ReadOnlySpan<byte> data)
+	private void SendRaw_Internal(ReadOnlySpan<byte> data)
 	{
 		if (state == ConnectionState.STATE_DISCONNECTED)
 			return;
 		
 		if (type == ClientType.SERVER_CHILD)
-			server.SendPacket(data, Remote);
+			server.Send(data, Remote);
 		else
 			socket!.Send(data, Remote);
 	}
@@ -222,12 +222,21 @@ public class RUDPClient
 	/* Helper Methods */
 	internal void Initialize()
 	{
+		if (packetHandler == null)
+			throw new InvalidOperationException("PacketHandler is not set"); // This is ran by the server and should not happen.
 		InitRelyThread();
 		reliableThread!.Start();
 		state = ConnectionState.STATE_CONNECTED;
-		if (packetHandler == null)
-			throw new InvalidOperationException("PacketHandler is not set");
 		packetHandler.OnConnection();
+	}
+
+	private void Receive(ref byte[] data, ref IPEndPoint remote)
+	{
+		do
+		{
+			data = socket!.Receive(ref remote);
+		}
+		while (!remote.Equals(Remote));
 	}
 
 	private void InitReceiveThread()
@@ -241,11 +250,9 @@ public class RUDPClient
 
                 try
                 {
-					IPEndPoint packetIP = default!;
-					do
-					{
-						data = socket!.Receive(ref packetIP);
-					} while (!packetIP.Equals(Remote));
+					
+					IPEndPoint packetIP = null!;
+					Receive(ref data, ref packetIP);
                 }
                 catch (SocketException)
                 {
@@ -286,7 +293,7 @@ public class RUDPClient
             {
                 BinaryPrimitives.WriteInt64LittleEndian(pingPacket[1..], NetUtils.GetTimeMilliseconds());
 				// We may add some stats here later, we keep the time first to avoid breaking
-                SendPacketRaw(pingPacket);
+                SendRaw_Internal(pingPacket);
 
                 Thread.Sleep(RUDPConstants.PING_INTERVAL);
             }
@@ -322,7 +329,7 @@ public class RUDPClient
                         if (rpacket.minDateMS < currentMS)
                         {
                             rpacket.minDateMS = minMS;
-                            SendPacketRaw(rpacket.data.AsSpan());
+                            SendRaw_Internal(rpacket.data.AsSpan());
                             //LogSystem.WriteLine("[RUDPClient] Sending reliable packet again "+rpacket.dateNS/*toStringRepresentation(dp)*/);
                         }
                     }
@@ -367,7 +374,7 @@ public class RUDPClient
 		{
 			//Send rely packet
 			Span<byte> ackPacket = [RUDPConstants.PacketType.ACK, data[1], data[2]];
-            SendPacketRaw(ackPacket);
+            SendRaw_Internal(ackPacket);
 
 			//save to received packet list
 			short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
@@ -418,7 +425,7 @@ public class RUDPClient
 				if (NetUtils.SequenceGreaterThan(seq, lastPingSeq))
 				{
 					lastPingSeq = seq;
-					SendPacketRaw(data); //sending time received (long) // ping packet format: [IN:] CMD_PING_REPONSE seqId sendMilliseconds
+					SendRaw_Internal(data); //sending time received (long) // ping packet format: [IN:] CMD_PING_REPONSE seqId sendMilliseconds
 				}
 			}
 			else
