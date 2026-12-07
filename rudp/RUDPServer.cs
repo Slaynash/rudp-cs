@@ -20,14 +20,14 @@ namespace rudpLib.rudp
         private int Port { get; init; }
         private UdpClient datagramSocket;
 
-        private Thread serverThread;
-        private Thread clientDropHandlerThread;
+        private Thread serverThread = null!;
+        private Thread clientDropHandlerThread = null!;
 
         public bool Running { get; private set; } = false;
         private bool stopping = false;
         private List<RUDPClient> clients = new List<RUDPClient>();
 
-        private Type clientManager;
+        private Type? clientManager;
 
         private readonly Lock clientsLock = new();
 
@@ -130,7 +130,7 @@ namespace rudpLib.rudp
 
                 int reasonByteCount = Encoding.UTF8.GetByteCount(reason);
                 byte[] packet = new byte[Packet.HEADER_SIZE + reasonByteCount];
-                packet[0] = RUDPConstants.PacketType.DISCONNECT_FROMSERVER;
+                packet[0] = RUDPConstants.PacketType.DISCONNECT;
                 Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, Packet.HEADER_SIZE);
                 clientToRemove.SendPacket(packet.AsSpan());
 
@@ -169,7 +169,7 @@ namespace rudpLib.rudp
                     Span<byte> packet = [RUDPConstants.PacketType.HANDSHAKE_OK];
                     SendPacket(packet, remote);
 				
-				    RUDPClient rudpclient = new RUDPClient(remote, this, clientManager);
+				    RUDPClient rudpclient = new(remote, this, clientManager!);
 				    lock (clientsLock)
                     { 
 					    clients.Add(rudpclient);
@@ -203,7 +203,7 @@ namespace rudpLib.rudp
                 {
                     if (client.Remote.Address.Equals(remote.Address) && client.Remote.Port == remote.Port)
                     {
-                        if (data[0] == RUDPConstants.PacketType.DISCONNECT_FROMCLIENT)
+                        if (data[0] == RUDPConstants.PacketType.DISCONNECT)
                         {
                             client.Disconnected(Encoding.UTF8.GetString(data.AsSpan(3)));
                             clientToRemove = client;

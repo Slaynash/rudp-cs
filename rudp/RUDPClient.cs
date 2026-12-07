@@ -20,31 +20,29 @@ public class RUDPClient
 		internal short seq = seq;
     }
 
-    private ClientType type = ClientType.NORMAL_CLIENT;
-	private RUDPServer server;
+    private readonly ClientType type = ClientType.NORMAL_CLIENT;
+	private readonly RUDPServer server = null!;
 
-	internal IPEndPoint Remote { get; private set; }
+	internal IPEndPoint Remote { get; init; }
 	//internal int port;
 
 	internal long lastPacketReceiveTime;
 	public ConnectionState state = ConnectionState.STATE_DISCONNECTED;
-	private UdpClient socket;
-	private PacketHandler packetHandler;
-	private Type packetHandlerClass;
+	private UdpClient? socket;
+	private PacketHandler? packetHandler;
+	private Type? packetHandlerClass;
 
-	private Thread reliableThread;
-	private Thread receiveThread;
-	private Thread pingThread;
+	private Thread? reliableThread;
+	private Thread? receiveThread;
+	private Thread? pingThread;
 
 	private readonly Lock sendLock = new();
 
 	private Dictionary<short, long> packetsReceived = [];
 	private List<ReliablePacket> packetsSent = [];
 	internal int Latency { get; private set; } = 0;
-	private RUDPClient instance;
 
 	internal short sequenceReliable = 0;
-	internal short sequenceUnreliable = 0;
 
 	internal short lastPingSeq = 0;
 
@@ -58,13 +56,11 @@ public class RUDPClient
 	/* Constructor */
 	public RUDPClient(IPEndPoint remote)
 	{
-		instance = this;
 		this.Remote = remote;
 	}
 
 	internal RUDPClient(IPEndPoint remote, RUDPServer rudpServer, Type clientManager)
 	{
-		this.instance = this;
 		this.Remote = remote;
 		this.server = rudpServer;
 		this.type = ClientType.SERVER_CHILD;
@@ -89,19 +85,7 @@ public class RUDPClient
 
 	public void SetPacketHandler<T>() where T : PacketHandler, new() => packetHandlerClass = typeof(T);
 
-	private short GetReliablePacketSequence()
-	{
-		short prev = sequenceReliable;
-		sequenceReliable = unchecked((short)(sequenceReliable + 1));
-		return prev;
-	}
-
-	private short GetUnreliablePacketSequence()
-	{
-		short prev = sequenceUnreliable;
-		sequenceUnreliable = unchecked((short)(sequenceUnreliable + 1));
-		return prev;
-	}
+	private short GetReliablePacketSequence() => sequenceReliable++;
 	
 
 	public void Connect()
@@ -158,9 +142,9 @@ public class RUDPClient
 				InitPingThread();
 				InitRelyThread();
 
-				reliableThread.Start();
-				receiveThread.Start();
-				pingThread.Start();
+				reliableThread!.Start();
+				receiveThread!.Start();
+				pingThread!.Start();
 
 				LogSystem.WriteLine("Connected !");
 			}
@@ -183,60 +167,20 @@ public class RUDPClient
 		byte[] packet = new byte[Packet.HEADER_SIZE + reasonByteCount];
 		Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, Packet.HEADER_SIZE);
 		
+		packet[0] = RUDPConstants.PacketType.DISCONNECT;
+		SendPacketRaw(packet.AsSpan());
+
 		if (type == ClientType.SERVER_CHILD)
 		{
-			packet[0] = RUDPConstants.PacketType.DISCONNECT_FROMSERVER;
-			SendPacketRaw(packet.AsSpan());
 			state = ConnectionState.STATE_DISCONNECTING;
 		}
 		else if (type == ClientType.NORMAL_CLIENT)
 		{
-			packet[0] = RUDPConstants.PacketType.DISCONNECT_FROMCLIENT;
-			SendPacketRaw(packet.AsSpan());
 			state = ConnectionState.STATE_DISCONNECTED;
-			socket.Close();
+			socket?.Close();
 		}
 
 		packetHandler?.OnDisconnectedByLocal(reason);
-	}
-
-	public void SendReliablePacket(byte[] data) => SendPacket(RUDPConstants.PacketType.RELIABLE, data);
-
-	[Obsolete("Use SendPacket(ReadOnlySpan<byte> payloadWithHeader) instead to avoid memory allocations")]
-	public void SendPacket(byte packetType, byte[] data)
-	{
-		if (state == ConnectionState.STATE_DISCONNECTED)
-			return;
-		
-		byte[] packet = new byte[data.Length + Packet.HEADER_SIZE];
-		long timeMS = NetUtils.GetTimeMilliseconds();
-		short seq = GetReliablePacketSequence();
-
-		//byte[] dp = new byte[8];
-		//BytesUtils.WriteBytes(dp, 0, timeNS);
-		//LogSystem.WriteLine("[RUDPClient] reliable packet sent "+toStringRepresentation(dp)+" - "+timeNS);
-
-		packet[0] = packetType;
-		BinaryPrimitives.WriteInt16LittleEndian(packet.AsSpan()[1..], seq);
-		Array.Copy(data, 0, packet, 3, data.Length);
-		if(type == ClientType.SERVER_CHILD)
-			server.SendPacket(packet, Remote);
-		else
-		{
-			try
-			{
-				socket.Send(packet, packet.Length, Remote);
-			}
-			catch (Exception e)
-			{
-				LogSystem.WriteException(e);
-				return;
-			}
-		}
-		
-		lock (sendLock)
-			packetsSent.Add(new ReliablePacket(seq, timeMS, packet, Latency));
-		SentReliable++;
 	}
 
 	public void SendPacket(Span<byte> payloadWithHeader)
@@ -264,9 +208,6 @@ public class RUDPClient
 		}
 	}
 
-	[Obsolete("Use SendPacket(ReadOnlySpan<byte> payload) to avoid memory allocation")]
-	public void SendPacket(byte[] data) => SendPacket(RUDPConstants.PacketType.UNRELIABLE, data);
-
 	private void SendPacketRaw(ReadOnlySpan<byte> data)
 	{
 		if (state == ConnectionState.STATE_DISCONNECTED)
@@ -275,33 +216,17 @@ public class RUDPClient
 		if (type == ClientType.SERVER_CHILD)
 			server.SendPacket(data, Remote);
 		else
-		{
-			try
-			{
-				socket.Send(data, Remote);
-			}
-			catch (Exception e)
-			{
-				LogSystem.WriteException(e);
-			}
-		}
-	}
-
-	[Obsolete("Use SendPacketRaw(ReadOnlySpan<byte>) instead")]
-	private void SendPacketRaw(byte[] data) => SendPacketRaw(data.AsSpan());
-
-	public void RequestRemoteStats()
-	{
-		Span<byte> packet = [RUDPConstants.PacketType.PACKETSSTATS_REQUEST];
-        SendPacketRaw(packet);
+			socket!.Send(data, Remote);
 	}
 
 	/* Helper Methods */
 	internal void Initialize()
 	{
 		InitRelyThread();
-		reliableThread.Start();
+		reliableThread!.Start();
 		state = ConnectionState.STATE_CONNECTED;
+		if (packetHandler == null)
+			throw new InvalidOperationException("PacketHandler is not set");
 		packetHandler.OnConnection();
 	}
 
@@ -319,7 +244,7 @@ public class RUDPClient
 					IPEndPoint packetIP = default!;
 					do
 					{
-						data = socket.Receive(ref packetIP);
+						data = socket!.Receive(ref packetIP);
 					} while (!packetIP.Equals(Remote));
                 }
                 catch (SocketException)
@@ -356,10 +281,11 @@ public class RUDPClient
         pingThread = new Thread(() =>
         {
 			Span<byte> pingPacket = stackalloc byte[9];
-			pingPacket[0] = RUDPConstants.PacketType.PING_REQUEST;
+			pingPacket[0] = RUDPConstants.PacketType.PING;
             while (state == ConnectionState.STATE_CONNECTED)
             {
                 BinaryPrimitives.WriteInt64LittleEndian(pingPacket[1..], NetUtils.GetTimeMilliseconds());
+				// We may add some stats here later, we keep the time first to avoid breaking
                 SendPacketRaw(pingPacket);
 
                 Thread.Sleep(RUDPConstants.PING_INTERVAL);
@@ -411,7 +337,7 @@ public class RUDPClient
                 Thread.Sleep(20);
             }
             state = ConnectionState.STATE_DISCONNECTED;
-            if (type == ClientType.SERVER_CHILD) server.Remove(instance);
+            if (type == ClientType.SERVER_CHILD) server.Remove(this);
         })
         {
             Name = "RUDPClient rely thread"
@@ -431,7 +357,7 @@ public class RUDPClient
 		*/
 	internal void HandlePacket(byte[] data)
 	{
-		if((state == ConnectionState.STATE_DISCONNECTING || state == ConnectionState.STATE_DISCONNECTED) && data[0] != RUDPConstants.PacketType.RELY) return;
+		if((state == ConnectionState.STATE_DISCONNECTING || state == ConnectionState.STATE_DISCONNECTED) && data[0] != RUDPConstants.PacketType.ACK) return;
 		//LogSystem.WriteLine("Received Packet: " + NetUtils.asHexString(data)); //Debug received packet
 
 		lastPacketReceiveTime = NetUtils.GetTimeMilliseconds(); //Assume packet received when handling started
@@ -439,31 +365,15 @@ public class RUDPClient
 		//Counter
 		if (RUDPConstants.IsPacketReliable(data[0]))
 		{
-
-			//LogSystem.WriteLine("RELIABLE");
-
 			//Send rely packet
-			Span<byte> ackPacket = [RUDPConstants.PacketType.RELY, data[1], data[2]];
+			Span<byte> ackPacket = [RUDPConstants.PacketType.ACK, data[1], data[2]];
             SendPacketRaw(ackPacket);
 
 			//save to received packet list
 			short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
 			long currentTime = NetUtils.GetTimeMilliseconds();
 			long packetOverTime = currentTime + RUDPConstants.PACKET_STORE_TIME_MILLISECONDS;
-
-			/*
-			Iterator<KeyValuePair<short, long>> it = packetsReceived.entrySet().iterator();
-			while (it.hasNext()){
-				Entry<Short, Long> storedSeq = it.next();
-				if(storedSeq.getKey() == seq){
-					//LogSystem.WriteLine("[RUDPClient] Packet already received");
-					return;
-				}
-				if(storedSeq.getValue() < currentTime) it.remove(); //XXX use another thread ?
-			}
-			receivedReliable++;
-			packetsReceived.put(seq, packetOverTime);
-			*/
+			
 			for (int i = 0; i < packetsReceived.Count; i++)
 			{
 				KeyValuePair<short, long> storedSeq = packetsReceived.ElementAt(i);
@@ -475,15 +385,15 @@ public class RUDPClient
 				if (storedSeq.Value < currentTime)
 					packetsReceived.Remove(storedSeq.Key); //XXX use another thread ?
 			}
+			packetsReceived[seq] = packetOverTime;
+
+			ReceivedReliable++;
 		}
-		else Received++;
+		else
+			Received++;
 
-		if (data[0] == RUDPConstants.PacketType.RELY)
+		if (data[0] == RUDPConstants.PacketType.ACK)
 		{
-
-			//byte[] dp = new byte[] {data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9]};
-
-			//LogSystem.WriteLine("RELY RECEIVED "+toStringRepresentation(dp)+" - "+BytesUtils.toLong(data, 2));
 			lock (sendLock)
 			{
 				for (int i = 0; i < packetsSent.Count; i++)
@@ -491,7 +401,6 @@ public class RUDPClient
 					if (packetsSent[i].seq == BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[3..]))
 					{
 						packetsSent.RemoveAt(i);
-						//LogSystem.WriteLine("FOUND AND REMOVED FROM LIST");
 						return;
 					}
 				}
@@ -500,97 +409,47 @@ public class RUDPClient
 					server.Remove(this);
 				}
 			}
-			return;
 		}
-		else if (data[0] == RUDPConstants.PacketType.PING_REQUEST)
+		else if (data[0] == RUDPConstants.PacketType.PING)
 		{
-			short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
-			if (NetUtils.SequenceGreaterThan(seq, lastPingSeq))
+			if (type == ClientType.SERVER_CHILD)
 			{
-				lastPingSeq = seq;
-				// byte[] l = new byte[]{data[3], data[4], data[5], data[6], data[7], data[8], data[9], data[10]};
-				Span<byte> ackPacket = stackalloc byte[9];
-				ackPacket[0] = RUDPConstants.PacketType.PING_RESPONSE;
-				data.AsSpan(3, 8).CopyTo(ackPacket[1..]);
-				SendPacketRaw(ackPacket); //sending time received (long) // ping packet format: [IN:] CMD_PING_REPONSE seqId sendMilliseconds
-			}
-			return;
-		}
-		else if (data[0] == RUDPConstants.PacketType.PING_RESPONSE)
-		{
-			short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
-			if(NetUtils.SequenceGreaterThan(seq, lastPingSeq))
-			{
-				lastPingSeq = seq;
-				Latency = (int) (NetUtils.GetTimeMilliseconds() - BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan()[3..]));
-			}
-			//LogSystem.WriteLine("latency: "+latency+"ms");
-			return;
-		}
-		else if (data[0] == RUDPConstants.PacketType.DISCONNECT_FROMSERVER)
-		{
-			Disconnected(Encoding.UTF8.GetString(data, Packet.HEADER_SIZE, data.Length - Packet.HEADER_SIZE));
-			return;
-		}
-		else if (data[0] == RUDPConstants.PacketType.RELIABLE)
-		{
-			//handle reliable packet
-			if(packetHandler != null)
-			{
-				try
+				short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
+				if (NetUtils.SequenceGreaterThan(seq, lastPingSeq))
 				{
-					packetHandler.OnReliablePacketReceived(data); //pass raw packet payload
+					lastPingSeq = seq;
+					SendPacketRaw(data); //sending time received (long) // ping packet format: [IN:] CMD_PING_REPONSE seqId sendMilliseconds
 				}
-				catch(Exception e)
+			}
+			else
+			{
+				short seq = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
+				if (NetUtils.SequenceGreaterThan(seq, lastPingSeq))
 				{
-					LogSystem.WriteError("[RUDPClient] An error occured while handling reliable packet:");
-					LogSystem.WriteException(e);
+					lastPingSeq = seq;
+					Latency = (int) (NetUtils.GetTimeMilliseconds() - BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan()[3..]));
 				}
-				/*try {
-					byte[] packetData = new byte[data.length - 9];
-					System.arraycopy(data, 9, packetData, 0, packetData.length);
-					clientManager.handleReliablePacket(packetData, bl);
-				}
-				catch(Exception e) {
-					LogSystem.WriteError("[RUDPClient] An error occured while handling reliable packet:");
-					LogSystem.WriteException(e);
-				}*/
 			}
 		}
-		else if (data[0] == RUDPConstants.PacketType.PACKETSSTATS_REQUEST)
+		else if (data[0] == RUDPConstants.PacketType.DISCONNECT)
 		{
-			Span<byte> packet = stackalloc byte[18];
-			packet[0] = RUDPConstants.PacketType.PACKETSSTATS_RESPONSE;
-			BinaryPrimitives.WriteInt32LittleEndian(packet[1..], Sent + 1); // Add one to count the current packet
-			BinaryPrimitives.WriteInt32LittleEndian(packet[5..], SentReliable);
-			BinaryPrimitives.WriteInt32LittleEndian(packet[9..], Received);
-			BinaryPrimitives.WriteInt32LittleEndian(packet[13..], ReceivedReliable);
-			SendPacketRaw(packet);
-		}
-		else if (data[0] == RUDPConstants.PacketType.PACKETSSTATS_RESPONSE)
-		{
-			int sentRemote      = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[3..]);
-			int sentRemoteR     = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[7..]);
-			int receivedRemote  = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[11..]);
-			int receivedRemoteR = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[15..]);
-			packetHandler.OnRemoteStatsReturned(sentRemote, sentRemoteR, receivedRemote, receivedRemoteR);
+			if (type == ClientType.NORMAL_CLIENT)
+				Disconnected(Encoding.UTF8.GetString(data, Packet.HEADER_SIZE, data.Length - Packet.HEADER_SIZE));
 		}
 		else if (packetHandler != null)
 		{
 			try
 			{
-				packetHandler.OnPacketReceived(data); //pass raw packet payload
+				if (RUDPConstants.IsPacketReliable(data[0]))
+					((OrderedPacketHandler)packetHandler).OnReliablePacketReceived(data);
+				else
+					packetHandler.OnPacketReceived(data); //pass raw packet payload
 			}
 			catch(Exception e)
 			{
 				LogSystem.WriteError("[RUDPClient] An error occured while handling packet:");
 				LogSystem.WriteException(e);
 			}
-			/*byte[] packetData = new byte[data.length - 1];
-			System.arraycopy(data, 1, packetData, 0, packetData.length);
-			clientManager.handlePacket(packetData);*/
 		}
-	
-		//LogSystem.WriteLine(); //debug purposes
 	}
 }

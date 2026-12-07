@@ -20,9 +20,9 @@ public abstract class OrderedPacketHandler : PacketHandler
         lastHandledSeq = short.MaxValue;
     }
 
-    public override void OnReliablePacketReceived(byte[] data)
+    internal void OnReliablePacketReceived(byte[] rawPacket)
     {
-        short sequenceNum = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan()[1..]);
+        short sequenceNum = BinaryPrimitives.ReadInt16LittleEndian(rawPacket.AsSpan()[1..]);
         short expectedSeq = unchecked((short)(lastHandledSeq + 1)); //last + 1
 
         if (NetUtils.SequenceGreaterThan(lastHandledSeq, sequenceNum))
@@ -33,14 +33,14 @@ public abstract class OrderedPacketHandler : PacketHandler
         //Received an unexpected packet? Enqueue and pass
         if (sequenceNum != expectedSeq)
         {
-            reliableQueue.Enqueue(data, sequenceNum);
+            reliableQueue.Enqueue(rawPacket, sequenceNum);
             return;
         }
 
         try
         {
             // Handle expected packet
-            OnReliablePacketReceivedOrdered(data);
+            OnReliablePacketReceivedOrdered(rawPacket);
         }
         catch (Exception ex)
         {

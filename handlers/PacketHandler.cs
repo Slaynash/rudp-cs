@@ -15,8 +15,4 @@ public abstract class PacketHandler
     public abstract void OnDisconnectedByRemote(String reason);
 
     public abstract void OnPacketReceived(byte[] data);
-
-    public abstract void OnReliablePacketReceived(byte[] data);
-
-    public abstract void OnRemoteStatsReturned(int sentRemote, int sentRemoteR, int receivedRemote, int receivedRemoteR);
 }

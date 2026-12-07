@@ -9,8 +9,4 @@ class PacketHandlerAdapter : PacketHandler
     public override void OnDisconnectedByRemote(string reason) {}
 
     public override void OnPacketReceived(byte[] data) {}
-
-    public override void OnReliablePacketReceived(byte[] data) {}
-
-    public override void OnRemoteStatsReturned(int sentRemote, int sentRemoteR, int receivedRemote, int receivedRemoteR) {}
 }
