@@ -105,7 +105,7 @@ public class ReliableProtocolLayerBase : ProtocolLayerBase
 
     private void AcknowledgePacket(short seq)
     {
-        Packet packet = ackPacket ??= Packet.AllocateOutgoing(this, new byte[HeaderDataSizeIncludingParents]);
+        Packet packet = ackPacket ??= Packet.AllocateOutgoing((byte)RUDPConstants.PacketType.ACK, this, new byte[HeaderDataSizeIncludingParents]);
         packet.ResetWritePointer();
         BinaryPrimitives.WriteInt16LittleEndian(packet.PullWriteHeader(sizeof(short)), seq);
         DispatchOutgoingPacket(packet);

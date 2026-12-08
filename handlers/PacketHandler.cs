@@ -14,5 +14,5 @@ public abstract class PacketHandler
 
     protected internal abstract void OnDisconnectedByRemote(string reason);
 
-    protected internal abstract void OnPacketReceived(byte id, ReadOnlySpan<byte> payload);
+    protected internal abstract void OnPacketReceived(Packet packet);
 }

@@ -476,7 +476,7 @@ public class RUDPClient
 		}
 		else
 		{
-			PacketHandler!.OnPacketReceived(packet.Id, packet.Payload);
+			PacketHandler!.OnPacketReceived(packet);
 		}
 	}
 

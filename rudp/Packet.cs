@@ -1,5 +1,6 @@
 ﻿using System.Buffers.Binary;
 using System.Text;
+using rudpLib.handlers;
 
 namespace rudpLib.rudp;
 
@@ -18,19 +19,20 @@ public struct Packet : IDisposable
     private Action<byte[], bool>? onDispose;
 
     internal readonly byte[] Raw => data;
-    public readonly byte Id => data[0];
+    public readonly byte Id { get => data[0]; init => data[0] = value; }
     public readonly ref byte LayerFlags => ref data[1];
     public readonly Span<byte> HeaderRaw => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE, allocatedLayerHeaderSize);
     public readonly ReadOnlySpan<byte> Payload => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + allocatedLayerHeaderSize, isOutgoing ? PayloadPointer : receiveUsablePayload);
 
-    internal readonly Span<byte> PayloadRaw => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + allocatedLayerHeaderSize);
+    private readonly Span<byte> PayloadRaw => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + allocatedLayerHeaderSize);
 
-    public static Packet AllocateOutgoing(RUDPClient client)
+    public static Packet AllocateOutgoing(byte id, RUDPClient client)
     {
         int headerSize = client.MaxHeaderSize + RUDPConstants.ROOT_HEADER_SIZE;
         return new Packet
         {
             isOutgoing = true,
+            Id = id,
             data = client.RentPacketBuffer(),
             allocatedLayerHeaderSize = headerSize,
             LayerHeaderPointer = headerSize,
@@ -41,8 +43,9 @@ public struct Packet : IDisposable
             receiveUsablePayload = 0
         };
     }
+    public static Packet AllocateOutgoing(byte id, PacketHandler client) => AllocateOutgoing(id, client.Client);
 
-    public static Packet AllocateOutgoing(ReliableProtocolLayerBase layer, byte[]? buffer = null, int headerSize = -1)
+    public static Packet AllocateOutgoing(byte id, ReliableProtocolLayerBase layer, byte[]? buffer = null, int headerSize = -1)
     {
         RUDPClient client = layer.Client;
         if (headerSize == -1)
@@ -51,6 +54,7 @@ public struct Packet : IDisposable
         return new Packet
         {
             isOutgoing = true,
+            Id = id,
             data = buffer ?? client.RentPacketBuffer(),
             allocatedLayerHeaderSize = headerSize,
             LayerHeaderPointer = headerSize,
