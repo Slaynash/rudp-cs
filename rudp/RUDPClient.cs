@@ -524,6 +524,6 @@ public class RUDPClient
 		// In-place move
 		if (packet.LayerHeaderPointer != 0)
 			packet.Raw.AsSpan(0, RUDPConstants.ROOT_HEADER_SIZE).CopyTo(packet.Raw.AsSpan(packet.LayerHeaderPointer, RUDPConstants.ROOT_HEADER_SIZE));
-		SendRaw(packet.Raw.AsSpan(packet.LayerHeaderPointer, RUDPConstants.ROOT_HEADER_SIZE + packet.UsedLayerHeaderSize + packet.UsedPayload));
+		SendRaw(packet.Raw.AsSpan(packet.LayerHeaderPointer, RUDPConstants.ROOT_HEADER_SIZE + packet.UsedLayerHeaderSize + packet.PayloadPointer));
 	}
 }

@@ -1,12 +1,16 @@
-﻿namespace rudpLib.rudp;
+﻿using System.Buffers.Binary;
+using System.Text;
+
+namespace rudpLib.rudp;
 
 public struct Packet : IDisposable
 {
     private byte[] data;
     private int allocatedLayerHeaderSize;
     private int originalLayerHeaderPointer;
+    internal int receiveUsablePayload;
     internal int LayerHeaderPointer { get; private set; }
-    internal int UsedPayload { get; private set;}
+    internal int PayloadPointer { get; private set; }
     internal readonly int UsedLayerHeaderSize => Math.Abs(originalLayerHeaderPointer - LayerHeaderPointer);
     private RUDPClient Client { get; init; }
     private bool isOutgoing;
@@ -17,7 +21,9 @@ public struct Packet : IDisposable
     public readonly byte Id => data[0];
     public readonly ref byte LayerFlags => ref data[1];
     public readonly Span<byte> HeaderRaw => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE, allocatedLayerHeaderSize);
-    public readonly ReadOnlySpan<byte> Payload => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + allocatedLayerHeaderSize, UsedPayload);
+    public readonly ReadOnlySpan<byte> Payload => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + allocatedLayerHeaderSize, isOutgoing ? PayloadPointer : receiveUsablePayload);
+
+    internal readonly Span<byte> PayloadRaw => data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + allocatedLayerHeaderSize);
 
     public static Packet AllocateOutgoing(RUDPClient client)
     {
@@ -31,7 +37,8 @@ public struct Packet : IDisposable
             originalLayerHeaderPointer = headerSize,
             Client = client,
             hasRentedBuffer = true,
-            UsedPayload = 0,
+            PayloadPointer = 0,
+            receiveUsablePayload = 0
         };
     }
 
@@ -51,7 +58,8 @@ public struct Packet : IDisposable
             Client = client,
             hasRentedBuffer = buffer == null,
             LayerFlags = (byte)(1 << layer.depth),
-            UsedPayload = 0
+            PayloadPointer = 0,
+            receiveUsablePayload = 0
         };
     }
 
@@ -67,7 +75,8 @@ public struct Packet : IDisposable
             originalLayerHeaderPointer = 0,
             Client = client,
             hasRentedBuffer = false,
-            UsedPayload = data.Length - headerSize - RUDPConstants.ROOT_HEADER_SIZE
+            PayloadPointer = 0,
+            receiveUsablePayload = data.Length - headerSize - RUDPConstants.ROOT_HEADER_SIZE
         };
     }
 
@@ -156,5 +165,271 @@ public struct Packet : IDisposable
         packet.onDispose = onDispose;
         packet.hasRentedBuffer = onDispose != null;
         return packet;
+    }
+
+
+    public byte ReadByte()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read byte from an outgoing packet.");
+        if (PayloadPointer >= Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        return Payload[PayloadPointer++];
+    }
+
+    public bool ReadBoolean()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read bool from an outgoing packet.");
+        if (PayloadPointer >= Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        bool value = Payload[PayloadPointer++] != 0;
+        return value;
+    }
+
+    public ushort ReadUInt16()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read ushort from an outgoing packet.");
+        if (PayloadPointer + 2 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        ushort value = BinaryPrimitives.ReadUInt16LittleEndian(Payload.Slice(PayloadPointer, 2));
+        PayloadPointer += 2;
+        return value;
+    }
+
+    public short ReadInt16()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read short from an outgoing packet.");
+        if (PayloadPointer + 2 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        short value = BinaryPrimitives.ReadInt16LittleEndian(Payload.Slice(PayloadPointer, 2));
+        PayloadPointer += 2;
+        return value;
+    }
+
+    public char ReadChar()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read char from an outgoing packet.");
+        if (PayloadPointer + 2 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        char value = BitConverter.ToChar(Payload.Slice(PayloadPointer, 2));
+        PayloadPointer += 2;
+        return value;
+    }
+
+    public uint ReadUInt32()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read uint from an outgoing packet.");
+        if (PayloadPointer + 4 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        uint value = BinaryPrimitives.ReadUInt32LittleEndian(Payload.Slice(PayloadPointer, 4));
+        PayloadPointer += 4;
+        return value;
+    }
+
+    public int ReadInt32()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read int from an outgoing packet.");
+        if (PayloadPointer + 4 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        int value = BinaryPrimitives.ReadInt32LittleEndian(Payload.Slice(PayloadPointer, 4));
+        PayloadPointer += 4;
+        return value;
+    }
+
+    public ulong ReadUInt64()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read ulong from an outgoing packet.");
+        if (PayloadPointer + 8 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        ulong value = BinaryPrimitives.ReadUInt64LittleEndian(Payload.Slice(PayloadPointer, 8));
+        PayloadPointer += 8;
+        return value;
+    }
+
+    public long ReadInt64()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read long from an outgoing packet.");
+        if (PayloadPointer + 8 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        long value = BinaryPrimitives.ReadInt64LittleEndian(Payload.Slice(PayloadPointer, 8));
+        PayloadPointer += 8;
+        return value;
+    }
+
+    public float ReadSingle()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read float from an outgoing packet.");
+        if (PayloadPointer + 4 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        float value = BitConverter.ToSingle(Payload.Slice(PayloadPointer, 4));
+        PayloadPointer += 4;
+        return value;
+    }
+
+    public double ReadDouble()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read double from an outgoing packet.");
+        if (PayloadPointer + 8 > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        double value = BitConverter.ToDouble(Payload.Slice(PayloadPointer, 8));
+        PayloadPointer += 8;
+        return value;
+    }
+
+    public string ReadString()
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read string from an outgoing packet.");
+        uint stringLength = ReadUInt32();
+        if (PayloadPointer + stringLength > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        string value = Encoding.UTF8.GetString(Payload.Slice(PayloadPointer, (int)stringLength));
+        PayloadPointer += (int)stringLength;
+        return value;
+    }
+
+    public ReadOnlySpan<byte> ReadBytes(int length)
+    {
+        if (isOutgoing)
+            throw new InvalidOperationException("Cannot read bytes from an outgoing packet.");
+        if (PayloadPointer + length > Payload.Length)
+            throw new InvalidOperationException("No more bytes to read from payload.");
+        ReadOnlySpan<byte> value = Payload.Slice(PayloadPointer, length);
+        PayloadPointer += length;
+        return value;
+    }
+
+
+    public void WriteByte(byte value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write byte to an incoming packet.");
+        if (PayloadPointer + 1 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        PayloadRaw[PayloadPointer] = value;
+        PayloadPointer += 1;
+    }
+
+    public void WriteBoolean(bool value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write boolean to an incoming packet.");
+        if (PayloadPointer + 1 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        PayloadRaw[PayloadPointer] = (byte)(value ? 1 : 0);
+        PayloadPointer += 1;
+    }
+
+    public void WriteUInt16(ushort value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write ushort to an incoming packet.");
+        if (PayloadPointer + 2 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteUInt16LittleEndian(PayloadRaw.Slice(PayloadPointer, 2), value);
+        PayloadPointer += 2;
+    }
+
+    public void WriteInt16(short value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write short to an incoming packet.");
+        if (PayloadPointer + 2 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteInt16LittleEndian(PayloadRaw.Slice(PayloadPointer, 2), value);
+        PayloadPointer += 2;
+    }
+
+    public void WriteUInt32(uint value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write uint to an incoming packet.");
+        if (PayloadPointer + 4 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteUInt32LittleEndian(PayloadRaw.Slice(PayloadPointer, 4), value);
+        PayloadPointer += 4;
+    }
+    
+    public void WriteInt32(int value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write int to an incoming packet.");
+        if (PayloadPointer + 4 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteInt32LittleEndian(PayloadRaw.Slice(PayloadPointer, 4), value);
+        PayloadPointer += 4;
+    }
+
+    public void WriteUInt64(ulong value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write ulong to an incoming packet.");
+        if (PayloadPointer + 8 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteUInt64LittleEndian(PayloadRaw.Slice(PayloadPointer, 8), value);
+        PayloadPointer += 8;
+    }
+    
+    public void WriteInt64(long value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write long to an incoming packet.");
+        if (PayloadPointer + 8 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteInt64LittleEndian(PayloadRaw.Slice(PayloadPointer, 8), value);
+        PayloadPointer += 8;
+    }
+
+    public void WriteSingle(float value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write float to an incoming packet.");
+        if (PayloadPointer + 4 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteSingleLittleEndian(PayloadRaw.Slice(PayloadPointer, 4), value);
+        PayloadPointer += 4;
+    }
+
+    public void WriteDouble(double value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write double to an incoming packet.");
+        if (PayloadPointer + 8 > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteDoubleLittleEndian(PayloadRaw.Slice(PayloadPointer, 8), value);
+        PayloadPointer += 8;
+    }
+
+    public void WriteString(string value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write string to an incoming packet.");
+        var bytes = Encoding.UTF8.GetBytes(value);
+        if (PayloadPointer + bytes.Length + sizeof(int) > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        BinaryPrimitives.WriteInt32LittleEndian(PayloadRaw.Slice(PayloadPointer, sizeof(int)), bytes.Length);
+        PayloadPointer += sizeof(int);
+        bytes.CopyTo(PayloadRaw.Slice(PayloadPointer, bytes.Length));
+        PayloadPointer += bytes.Length;
+    }
+
+    public void WriteBytes(ReadOnlySpan<byte> value)
+    {
+        if (!isOutgoing)
+            throw new InvalidOperationException("Cannot write bytes to an incoming packet.");
+        if (PayloadPointer + value.Length > Payload.Length)
+            throw new InvalidOperationException("No more space to write to payload.");
+        value.CopyTo(PayloadRaw.Slice(PayloadPointer, value.Length));
+        PayloadPointer += value.Length;
     }
 }
