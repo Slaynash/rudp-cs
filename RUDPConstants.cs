@@ -2,25 +2,14 @@
 {
     public sealed class RUDPConstants
     {
-        public const int RECEIVE_MAX_SIZE = 1200;
-        public const int CLIENT_TIMEOUT_TIME = 5000;
+        public const int MTU = 1200;
 
         /**
          * maximum time between ping packets before disconnecting client
          */
-        public const long CLIENT_TIMEOUT_TIME_MILLISECONDS = 5000L;
+        public const int CLIENT_TIMEOUT_TIME_MILLISECONDS = 5000;
 
-        /**
-         * Packet's time before dropping it
-         */
-        public const long PACKET_TIMEOUT_TIME_MILLISECONDS = 5000L;
-
-        /**
-         * Packet's seq store time after being received (used to avoid duplicate packets)
-         */
-        public const long PACKET_STORE_TIME_MILLISECONDS = 2000L;
-
-        public const int VERSION_MAJOR = 1;
+        public const int VERSION_MAJOR = 2;
         public const int VERSION_MINOR = 0;
 
         public const long REAP_INTERVAL = 1000L;

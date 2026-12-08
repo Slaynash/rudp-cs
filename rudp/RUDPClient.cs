@@ -36,6 +36,8 @@ public class RUDPClient
 	public PacketHandler? PacketHandler { get; internal set; }
 	private Type? packetHandlerClass;
 
+	public int MaxPayloadSize { get; private set; }
+
 	private Thread? receiveThread;
 	private Thread? tickThread;
 
@@ -75,6 +77,7 @@ public class RUDPClient
 		{
             this.rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(protocolLayerStack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
 			this.rootProtocolLayer.Client = this;
+			MaxPayloadSize = GetMaxPayloadSize();
 		}
 
 		PacketHandler handler = (PacketHandler?)Activator.CreateInstance(clientManager, true) ?? throw new IOException("Unable to create packet handler instance");
@@ -105,6 +108,7 @@ public class RUDPClient
 		{
 			rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(stack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
 			rootProtocolLayer.Client = this;
+			MaxPayloadSize = GetMaxPayloadSize();
 		}
 	}
 	
@@ -121,8 +125,8 @@ public class RUDPClient
 		PacketHandler.Client = this;
 		
 		socket = new UdpClient(Remote.AddressFamily);
-		socket.Client.SendTimeout = RUDPConstants.CLIENT_TIMEOUT_TIME;
-		socket.Client.ReceiveTimeout = RUDPConstants.CLIENT_TIMEOUT_TIME;
+		socket.Client.SendTimeout = RUDPConstants.CLIENT_TIMEOUT_TIME_MILLISECONDS;
+		socket.Client.ReceiveTimeout = RUDPConstants.CLIENT_TIMEOUT_TIME_MILLISECONDS;
 
 		lastPacketReceiveTime = NetUtils.GetTimeMilliseconds();
 
@@ -397,6 +401,24 @@ public class RUDPClient
 			currentLayer = currentLayer.parentLayer;
 		}
 		return protocolLayerStackTypes[currentIndex + 1];
+	}
+
+	private int GetMaxPayloadSize()
+	{
+		int maxPayloadSize = RUDPConstants.MTU - 2; // PacketType:1 and Layers:1
+		ProtocolLayerBase? currentLayer = rootProtocolLayer;
+		int count = 0;
+		while (currentLayer != null)
+		{
+			maxPayloadSize -= currentLayer.HeaderDataSize;
+			currentLayer = currentLayer.DefaultChildLayer;
+			count++;
+		}
+
+		if (count != protocolLayerStackTypes.Length)
+			throw new InvalidOperationException("Protocol layer stack is not fully accounted for in payload size calculation.");
+
+		return maxPayloadSize;
 	}
 
 	internal int GetHeaderDataSize(Packet packet)
