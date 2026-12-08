@@ -76,7 +76,7 @@ public class RUDPClient
 		if (protocolLayerStack.Length != 0)
 		{
             this.rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(protocolLayerStack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
-			this.rootProtocolLayer.Client = this;
+			this.rootProtocolLayer.SetupLayer(null, this, 0);
 			MaxPayloadSize = GetMaxPayloadSize();
 		}
 
@@ -107,7 +107,7 @@ public class RUDPClient
 		if (stack.Length != 0)
 		{
 			rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(stack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
-			rootProtocolLayer.Client = this;
+			rootProtocolLayer.SetupLayer(null, this, 0);
 			MaxPayloadSize = GetMaxPayloadSize();
 		}
 	}
@@ -405,20 +405,20 @@ public class RUDPClient
 
 	private int GetMaxPayloadSize()
 	{
-		int maxPayloadSize = RUDPConstants.MTU - 2; // PacketType:1 and Layers:1
 		ProtocolLayerBase? currentLayer = rootProtocolLayer;
+
 		int count = 0;
-		while (currentLayer != null)
+		ProtocolLayerBase? nextLayer;
+		while ((nextLayer = currentLayer?.DefaultChildLayer) != null)
 		{
-			maxPayloadSize -= currentLayer.HeaderDataSize;
-			currentLayer = currentLayer.DefaultChildLayer;
+			currentLayer = nextLayer;
 			count++;
 		}
 
 		if (count != protocolLayerStackTypes.Length)
 			throw new InvalidOperationException("Protocol layer stack is not fully accounted for in payload size calculation.");
 
-		return maxPayloadSize;
+		return currentLayer?.MaxPayloadMTUWorseCase ?? RUDPConstants.MTU;
 	}
 
 	internal int GetHeaderDataSize(Packet packet)

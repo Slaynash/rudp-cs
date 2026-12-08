@@ -3,6 +3,7 @@
     public sealed class RUDPConstants
     {
         public const int MTU = 1200;
+        public const int ROOT_HEADER_SIZE = 2; // PacketType:1 and Layers:1
 
         /**
          * maximum time between ping packets before disconnecting client

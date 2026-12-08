@@ -11,6 +11,8 @@ public abstract class ProtocolLayerBase
 
     protected internal abstract bool ShouldIncludeInPacket(Packet packet);
     protected internal abstract int HeaderDataSize { get; }
+    protected internal int MaxPayloadMTUWorseCase { get; private set; }
+    protected internal virtual int ComputeMaxPayloadMTUWorseCase() => (parentLayer?.MaxPayloadMTUWorseCase ?? RUDPConstants.ROOT_HEADER_SIZE) - HeaderDataSize;
     protected internal virtual ProtocolLayerBase? DefaultChildLayer => defaultChildLayer ??= InstantiateChildLayer();
     protected internal virtual ProtocolLayerBase? GetChildUnfilteredProtocolLayerFor(Packet packet) => DefaultChildLayer;
 
@@ -28,10 +30,16 @@ public abstract class ProtocolLayerBase
         if (childType == null)
             return null;
         ProtocolLayerBase childLayer = (ProtocolLayerBase)Activator.CreateInstance(childType)!;
-        childLayer.parentLayer = this;
-        childLayer.depth = depth + 1;
-        childLayer.Client = Client;
+        childLayer.SetupLayer(this, Client, depth + 1);
         return childLayer;
+    }
+
+    internal void SetupLayer(ProtocolLayerBase? parent, RUDPClient client, int depth)
+    {
+        this.parentLayer = parent;
+        this.Client = client;
+        this.depth = depth;
+        MaxPayloadMTUWorseCase = ComputeMaxPayloadMTUWorseCase();
     }
 
     protected internal Packet GetRawPacket()

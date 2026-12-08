@@ -8,8 +8,8 @@ public struct Packet
     internal readonly byte[] Raw => rawPayload;
     public readonly byte Id => rawPayload[0];
     public ref byte LayerFlags => ref rawPayload[1];
-    public readonly Span<byte> HeaderData => rawPayload.AsSpan(2, headerDataSize);
-    public readonly ReadOnlySpan<byte> Payload => rawPayload.AsSpan(2 + headerDataSize);
+    public readonly Span<byte> HeaderData => rawPayload.AsSpan(RUDPConstants.ROOT_HEADER_SIZE, headerDataSize);
+    public readonly ReadOnlySpan<byte> Payload => rawPayload.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + headerDataSize);
 
     internal int HeaderWritePointer { get; set; }
 
@@ -29,9 +29,9 @@ public struct Packet
 
     public void SetPayload(ReadOnlySpan<byte> payload)
     {
-        if (payload.Length + headerDataSize + 2 > rawPayload.Length)
-            rawPayload = new byte[payload.Length + headerDataSize + 2];
+        if (payload.Length + headerDataSize + RUDPConstants.ROOT_HEADER_SIZE > rawPayload.Length)
+            rawPayload = new byte[payload.Length + headerDataSize + RUDPConstants.ROOT_HEADER_SIZE];
 
-        payload.CopyTo(rawPayload.AsSpan(2 + headerDataSize));
+        payload.CopyTo(rawPayload.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + headerDataSize));
     }
 }
