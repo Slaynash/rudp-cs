@@ -1,9 +1,10 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using rudpLib.utils;
 
 namespace rudpLib.rudp;
 
-public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
+public class ReliableProtocolLayerBase : ProtocolLayerBase
 {
     private const int MIN_RESEND_INTERVAL = 5;
 
@@ -14,10 +15,13 @@ public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
 		internal short seq = seq;
     }
 
-    private const int MAX_PENDING_PACKETS = 1024; // 1.2MB w/ MTU 1200, per channel
+    private const int MAX_PENDING_PACKETS = 1024; // 2.4MB w/ MTU 1200, per channel
 
-    private short sentSequenceNumber;
-    private short lastDispatchedSequenceNumber;
+    private short sentSequenceNumber = 0;
+    private short lastDispatchedSequenceNumber = -1;
+
+    private readonly ArrayPool<byte> receiveBufferPool = ArrayPool<byte>.Create(RUDPConstants.MTU, MAX_PENDING_PACKETS);
+    private readonly ArrayPool<byte> sendBufferPool = ArrayPool<byte>.Create(RUDPConstants.MTU, MAX_PENDING_PACKETS);
 
     private readonly SortedList<int, Packet> pendingPackets = [];
     private readonly List<ReliablePacket> packetsWaitingForAck = [];
@@ -35,9 +39,11 @@ public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
             short ackSeq = BinaryPrimitives.ReadInt16LittleEndian(headerData);
             for (int i = 0; i < packetsWaitingForAck.Count; i++)
             {
-                if (packetsWaitingForAck[i].seq <= ackSeq)
+                ReliablePacket reliablePacket = packetsWaitingForAck[i];
+                if (reliablePacket.seq <= ackSeq)
                 {
                     packetsWaitingForAck.RemoveAt(i);
+                    reliablePacket.packet.Dispose();
                     i--;
                 }
             }
@@ -65,6 +71,7 @@ public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
                 try
                 {
                     DispatchIncomingPacket(nextPacket);
+                    nextPacket.Dispose();
                 }
                 catch (Exception e)
                 {
@@ -78,7 +85,7 @@ public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
         {
             if (pendingPackets.Count >= MAX_PENDING_PACKETS)
                 throw new OverflowException("Too many pending packets");
-            pendingPackets.Add(seq, GetRawPacket());
+            pendingPackets.Add(seq, GetRawPacket().Clone(receiveBufferPool.Rent(MaxPayloadMTUWorseCase), receiveBufferPool.Return));
         }
         else
         {
@@ -92,15 +99,16 @@ public abstract class ReliableProtocolLayerBase : ProtocolLayerBase
             throw new OverflowException("Too many pending packets");
         short seq = sentSequenceNumber++;
         BinaryPrimitives.WriteInt16LittleEndian(headerData, seq);
-        packetsWaitingForAck.Add(new ReliablePacket(seq, NetUtils.GetTimeMilliseconds(), GetRawPacket(), Client.Latency));
+        packetsWaitingForAck.Add(new ReliablePacket(seq, NetUtils.GetTimeMilliseconds(), GetRawPacket().Clone(sendBufferPool.Rent(RUDPConstants.MTU), sendBufferPool.Return), Client.Latency));
         DispatchOutgoingPacket();
     }
 
     private void AcknowledgePacket(short seq)
     {
-        ackPacket ??= new Packet([], sizeof(short));
-        BinaryPrimitives.WriteInt16LittleEndian(((Packet)ackPacket).HeaderData, seq);
-        DispatchOutgoingPacket((Packet)ackPacket);
+        Packet packet = ackPacket ??= Packet.AllocateOutgoing(this, new byte[HeaderDataSizeIncludingParents]);
+        packet.ResetWritePointer();
+        BinaryPrimitives.WriteInt16LittleEndian(packet.PullWriteHeader(sizeof(short)), seq);
+        DispatchOutgoingPacket(packet);
     }
 
     protected internal override void Tick()

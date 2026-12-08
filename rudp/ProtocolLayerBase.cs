@@ -2,8 +2,6 @@ namespace rudpLib.rudp;
 
 public abstract class ProtocolLayerBase
 {
-    // public enum MultiplexMode { None, In, Out, Bidirectional }
-
     protected internal RUDPClient Client {get; internal set; } = null!;
     internal ProtocolLayerBase? parentLayer;
     internal ProtocolLayerBase? defaultChildLayer;
@@ -11,10 +9,11 @@ public abstract class ProtocolLayerBase
 
     protected internal abstract bool ShouldIncludeInPacket(Packet packet);
     protected internal abstract int HeaderDataSize { get; }
+    protected internal int HeaderDataSizeIncludingParents => (parentLayer?.HeaderDataSizeIncludingParents ?? 0) + HeaderDataSize;
     protected internal int MaxPayloadMTUWorseCase { get; private set; }
     protected internal virtual int ComputeMaxPayloadMTUWorseCase() => (parentLayer?.MaxPayloadMTUWorseCase ?? RUDPConstants.ROOT_HEADER_SIZE) - HeaderDataSize;
     protected internal virtual ProtocolLayerBase? DefaultChildLayer => defaultChildLayer ??= InstantiateChildLayer();
-    protected internal virtual ProtocolLayerBase? GetChildUnfilteredProtocolLayerFor(Packet packet) => DefaultChildLayer;
+    protected internal virtual ProtocolLayerBase? GetChildUnfilteredProtocolLayerFor(byte packetId) => DefaultChildLayer;
 
     protected internal abstract void ProcessReceive(byte packetType, ReadOnlySpan<byte> headerData, ReadOnlySpan<byte> payload);
     protected internal abstract void ProcessSend(Span<byte> headerData, ReadOnlySpan<byte> payload);
@@ -49,34 +48,31 @@ public abstract class ProtocolLayerBase
 
     protected internal void DispatchIncomingPacket(Packet? packet = null)
     {
+        packet ??= Client.GetCurrentPacket();
         if (packet == null)
-            packet = Client.GetCurrentPacket();
+            throw new Exception("Failed to dispatch incoming packet: packet is null.");
         
-        ProtocolLayerBase? targetLayer = GetChildUnfilteredProtocolLayerFor((Packet)packet);
-
-        if (packet == null)
-            throw new Exception(nameof(packet) + " is null");
+        ProtocolLayerBase? targetLayer = GetChildUnfilteredProtocolLayerFor(((Packet)packet).Id);
 
         Client.DispatchIncomingPacket((Packet)packet, targetLayer);
     }
 
-    protected internal void DispatchOutgoingPacket(Packet packet)
+    protected internal void DispatchOutgoingPacket(Packet? packet = null)
     {
-        Client.DispatchOutgoingPacket(packet, this);
+        packet ??= Client.GetCurrentPacket();
+        if (packet == null)
+            throw new Exception("Failed to dispatch outgoing packet: packet is null.");
+
+        Client.DispatchOutgoingPacket((Packet)packet, this);
     }
 
-    protected internal void DispatchOutgoingPacket()
-    {
-        DispatchOutgoingPacket(GetRawPacket());
-    }
+    // protected internal void DispatchOutgoingPacket(ReadOnlySpan<byte> payload)
+    // {
+    //     if (GetRawPacket().Payload != payload)
+    //     {
+    //         GetRawPacket().SetPayload(payload);
+    //     }
 
-    protected internal void DispatchOutgoingPacket(ReadOnlySpan<byte> payload)
-    {
-        if (GetRawPacket().Payload != payload)
-        {
-            GetRawPacket().SetPayload(payload);
-        }
-
-        DispatchOutgoingPacket();
-    }
+    //     DispatchOutgoingPacket();
+    // }
 }

@@ -1,6 +1,7 @@
 ﻿using rudpLib.enums;
 using rudpLib.handlers;
 using rudpLib.utils;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
@@ -37,6 +38,7 @@ public class RUDPClient
 	private Type? packetHandlerClass;
 
 	public int MaxPayloadSize { get; private set; }
+	public int MaxHeaderSize { get; private set; }
 
 	private Thread? receiveThread;
 	private Thread? tickThread;
@@ -52,6 +54,11 @@ public class RUDPClient
 	public bool Connected => state == ConnectionState.STATE_CONNECTED;
 
 	private readonly Lock ioLock = new();
+
+	
+	private readonly ArrayPool<byte> bufferPool = ArrayPool<byte>.Create(RUDPConstants.MTU, 10); // In the best of worlds we never use more than one
+	internal byte[] RentPacketBuffer() => bufferPool.Rent(RUDPConstants.MTU);
+	internal void ReturnPacketBuffer(byte[] buffer) => bufferPool.Return(buffer);
 
 
 	/* Constructor */
@@ -78,6 +85,7 @@ public class RUDPClient
             this.rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(protocolLayerStack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
 			this.rootProtocolLayer.SetupLayer(null, this, 0);
 			MaxPayloadSize = GetMaxPayloadSize();
+			MaxHeaderSize = GetMaxHeaderSize();
 		}
 
 		PacketHandler handler = (PacketHandler?)Activator.CreateInstance(clientManager, true) ?? throw new IOException("Unable to create packet handler instance");
@@ -109,6 +117,7 @@ public class RUDPClient
 			rootProtocolLayer = (ProtocolLayerBase?)Activator.CreateInstance(stack[0], true) ?? throw new IOException("Unable to create protocol layer instance");
 			rootProtocolLayer.SetupLayer(null, this, 0);
 			MaxPayloadSize = GetMaxPayloadSize();
+			MaxHeaderSize = GetMaxHeaderSize();
 		}
 	}
 	
@@ -347,7 +356,7 @@ public class RUDPClient
 
 		try
 		{
-			Packet packet = new(data, this);
+			using Packet packet = Packet.AllocateIncoming(this, data);
 			lock (ioLock)
 				DispatchIncomingPacket(packet, rootProtocolLayer);
 		}
@@ -385,10 +394,7 @@ public class RUDPClient
 		}
 	}
 
-	private int currentProtocolLayerReceiveIndex = 0;
 	private Type[] protocolLayerStackTypes = [];
-	private int previousProtocolLayerHeaderOffset = 0;
-	private int previousProtocolLayerHeaderSize = 0;
 	private readonly Stack<Packet> packetStack = [];
 	public Packet GetCurrentPacket() => packetStack.Peek();
 	
@@ -421,49 +427,51 @@ public class RUDPClient
 		return currentLayer?.MaxPayloadMTUWorseCase ?? RUDPConstants.MTU;
 	}
 
-	internal int GetHeaderDataSize(Packet packet)
+	private int GetMaxHeaderSize()
+	{
+		ProtocolLayerBase? currentLayer = rootProtocolLayer;
+		int maxHeaderSize = 0;
+		while (currentLayer != null)
+		{
+			maxHeaderSize += currentLayer.HeaderDataSize;
+			currentLayer = currentLayer.DefaultChildLayer;
+		}
+		return maxHeaderSize;
+	}
+
+	internal int GetHeaderDataSize(byte[] packetRawData)
 	{
 		int size = 0;
 		int depth = 0;
 		ProtocolLayerBase? currentLayer = rootProtocolLayer;
 		while (currentLayer != null)
 		{
-			if ((packet.LayerFlags & (1 << depth)) != 0)
+			if ((packetRawData[1] & (1 << depth)) != 0)
 				size += currentLayer.HeaderDataSize;
 			depth++;
-			currentLayer = currentLayer.GetChildUnfilteredProtocolLayerFor(packet);
+			currentLayer = currentLayer.GetChildUnfilteredProtocolLayerFor(packetRawData[0]);
 		}
 		return size;
 	}
 
-	internal void DispatchIncomingPacket(Packet packet, ProtocolLayerBase? target)
+	internal void DispatchIncomingPacket(Packet packet, ProtocolLayerBase? currentLayer)
 	{
-		// Get the next layer based on the layer flags, where flag = 1, else send to the handler
-		int nextLayerIndex = -1;
-		for (int i = currentProtocolLayerReceiveIndex + 1; i < protocolLayerStackTypes.Length; i++)
+		ProtocolLayerBase? targetLayer = currentLayer != null
+			? currentLayer?.GetChildUnfilteredProtocolLayerFor(packet.Id)
+			: rootProtocolLayer;
+
+		while (targetLayer != null)
 		{
-			if ((packet.LayerFlags & (1 << i)) != 0)
-			{
-				nextLayerIndex = i;
+			if ((packet.LayerFlags & (1 << targetLayer.depth)) == 0)
+				targetLayer = targetLayer.DefaultChildLayer;
+			else
 				break;
-			}
 		}
 
-		if (nextLayerIndex != -1)
+		if (targetLayer != null)
 		{
-			if (target == null || protocolLayerStackTypes[nextLayerIndex] != target.GetType())
-				throw new InvalidOperationException($"Protocol layer type mismatch. Expected {protocolLayerStackTypes[nextLayerIndex].Name}, got {target?.GetType().Name ?? "null"}");
-
-			currentProtocolLayerReceiveIndex = nextLayerIndex;
-
-			int headerSize = target.HeaderDataSize;
-			int headerOffset = previousProtocolLayerHeaderOffset + previousProtocolLayerHeaderSize;
-
-			previousProtocolLayerHeaderOffset = headerOffset;
-			previousProtocolLayerHeaderSize = headerSize;
-
 			packetStack.Push(packet);
-			target.ProcessReceive(packet.Id, packet.HeaderData[headerOffset..(headerOffset + headerSize)], packet.Payload);
+			targetLayer.ProcessReceive(packet.Id, packet.PeekReadHeader(targetLayer.HeaderDataSize), packet.Payload);
 			packetStack.Pop();
 		}
 		else
@@ -474,36 +482,48 @@ public class RUDPClient
 
 	public void DispatchOutgoingPacket(Packet packet, ProtocolLayerBase? currentLayer)
 	{
-		if (currentLayer == null && (currentLayer = rootProtocolLayer) != null)
-		{
-			ProtocolLayerBase? nextLayer;
-			while ((nextLayer = currentLayer.GetChildUnfilteredProtocolLayerFor(packet)) != null)
-				currentLayer = nextLayer;
-		}
-
+		ProtocolLayerBase? targetLayer;
 		if (currentLayer == null)
 		{
-			SendRaw(packet.Raw);
-			return;
+			if ((targetLayer = rootProtocolLayer) != null)
+			{
+				ProtocolLayerBase? nextLayer;
+				while ((nextLayer = targetLayer.GetChildUnfilteredProtocolLayerFor(packet.Id)) != null)
+					targetLayer = nextLayer;
+			}
 		}
+		else
+			targetLayer = currentLayer.parentLayer;
 
-		while (currentLayer != null)
+		while (targetLayer != null) // Iterate until we find a usable one
 		{
-			bool shouldUse = currentLayer.ShouldIncludeInPacket(packet);
-			packet.LayerFlags |= (byte)(1 << currentLayer.depth);
+			bool shouldUse = targetLayer.ShouldIncludeInPacket(packet) || (packet.LayerFlags & (1 << targetLayer.depth)) != 0;
+			packet.LayerFlags |= (byte)(1 << targetLayer.depth);
 
 			if (!shouldUse)
+			{
+				targetLayer = targetLayer.parentLayer;
 				continue;
+			}
 
-			int headerSize = currentLayer.HeaderDataSize;
-			int headerOffset = packet.HeaderWritePointer -= headerSize;
+			int headerSize = targetLayer.HeaderDataSize;
 			lock (ioLock)
 			{
 				packetStack.Push(packet);
-				currentLayer.ProcessSend(packet.HeaderData[headerOffset..(headerOffset + headerSize)], packet.Payload);
+				targetLayer.ProcessSend(packet.PullWriteHeader(headerSize), packet.Payload);
 				packetStack.Pop();
 			}
-			break;
+			return;
 		}
+
+		SendPacket(packet);
+	}
+
+	private void SendPacket(Packet packet)
+	{
+		// In-place move
+		if (packet.LayerHeaderPointer != 0)
+			packet.Raw.AsSpan(0, RUDPConstants.ROOT_HEADER_SIZE).CopyTo(packet.Raw.AsSpan(packet.LayerHeaderPointer, RUDPConstants.ROOT_HEADER_SIZE));
+		SendRaw(packet.Raw.AsSpan(packet.LayerHeaderPointer, RUDPConstants.ROOT_HEADER_SIZE + packet.UsedLayerHeaderSize + packet.UsedPayload));
 	}
 }
