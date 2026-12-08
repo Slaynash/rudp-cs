@@ -1,4 +1,6 @@
-﻿namespace rudpLib
+﻿using System.Collections.Immutable;
+
+namespace rudpLib
 {
     public sealed class RUDPConstants
     {
@@ -16,28 +18,18 @@
         public const long REAP_INTERVAL = 1000L;
         public const int PING_INTERVAL = 1000;
 
-        public static class PacketType
+        public enum PacketType : byte
         {
-            public static readonly byte HANDSHAKE             = CreatePacketType( 0, false);
-            public static readonly byte PING                  = CreatePacketType( 1, false);
-            public static readonly byte DISCONNECT            = CreatePacketType( 2, false);
-            public static readonly byte ACK                   = CreatePacketType( 3, false);
+            HANDSHAKE = 0,
+            PING = 1,
+            DISCONNECT = 2,
+            ACK = 3
         }
 
-        public const int RESERVED_PACKET_COUNT = 6;
+        public static readonly ImmutableArray<bool> ReliablePacketMap = [false, false, false, false];
 
-        private static byte CreatePacketType(byte id, bool reliable)
-        {
-            if ((id & 0b1000_0000) == 0b1000_0000)
-                throw new ArgumentOutOfRangeException(nameof(id), "Packet id too big for adding the reliability bit");
-            if (reliable)
-                return (byte)(id | (1 << 7));
-            return id;
-        }
+        public const int RESERVED_PACKET_COUNT = 8;
 
-        public static bool IsPacketReliable(byte packetType)
-        {
-            return (packetType & 0b1000_0000) == 0b1000_0000;
-        }
+        public static bool IsPacketReliable(byte packetType) => packetType < ReliablePacketMap.Length && ReliablePacketMap[packetType];
     }
 }

@@ -161,7 +161,7 @@ namespace rudpLib.rudp
 		    }
 		
 		    //check if packet is an handshake packet
-		    if (data[0] == RUDPConstants.PacketType.HANDSHAKE)
+		    if (data[0] == (byte)RUDPConstants.PacketType.HANDSHAKE)
             {
 			    //If client is valid, add it to the list and initialize it
 
@@ -175,7 +175,7 @@ namespace rudpLib.rudp
                 {
                     string errorMessage = "Server closing";
                     Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
-                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE;
+                    errorPacket[0] = (byte)RUDPConstants.PacketType.HANDSHAKE;
                     errorPacket[1] = (byte)HandshakeStatus.ERROR_CLOSING;
                     Encoding.UTF8.GetBytes(errorMessage, errorPacket[2..]);
 				    SendRaw(errorPacket, remote);
@@ -183,7 +183,7 @@ namespace rudpLib.rudp
 			    }
 			    else if (BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[1..]) == RUDPConstants.VERSION_MAJOR && BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan()[5..]) == RUDPConstants.VERSION_MINOR)//version check
                 {
-                    Span<byte> packet = [RUDPConstants.PacketType.HANDSHAKE, (byte)HandshakeStatus.OK];
+                    Span<byte> packet = [(byte)RUDPConstants.PacketType.HANDSHAKE, (byte)HandshakeStatus.OK];
                     SendRaw(packet, remote);
 				
 				    RUDPClient rudpclient = new(remote, this, clientManager!, clientProtocolLayerStack!);
@@ -204,7 +204,7 @@ namespace rudpLib.rudp
 				
                     string errorMessage = "Bad Version";
                     Span<byte> errorPacket = stackalloc byte[1 + Encoding.UTF8.GetByteCount(errorMessage)];
-                    errorPacket[0] = RUDPConstants.PacketType.HANDSHAKE;
+                    errorPacket[0] = (byte)RUDPConstants.PacketType.HANDSHAKE;
                     errorPacket[1] = (byte)HandshakeStatus.ERROR_BAD_VERSION;
                     Encoding.UTF8.GetBytes(errorMessage, errorPacket[2..]);
                     SendRaw(errorPacket, remote);
@@ -221,7 +221,7 @@ namespace rudpLib.rudp
                 {
                     if (client.Remote.Address.Equals(remote.Address) && client.Remote.Port == remote.Port)
                     {
-                        if (data[0] == RUDPConstants.PacketType.DISCONNECT)
+                        if (data[0] == (byte)RUDPConstants.PacketType.DISCONNECT)
                         {
                             client.Disconnected(Encoding.UTF8.GetString(data.AsSpan(3)));
                             clientToRemove = client;

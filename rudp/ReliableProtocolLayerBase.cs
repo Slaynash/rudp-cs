@@ -34,7 +34,7 @@ public class ReliableProtocolLayerBase : ProtocolLayerBase
 
     protected internal override void ProcessReceive(byte packetType, ReadOnlySpan<byte> headerData, ReadOnlySpan<byte> payload)
     {
-        if (packetType == RUDPConstants.PacketType.ACK)
+        if (packetType == (byte)RUDPConstants.PacketType.ACK)
         {
             short ackSeq = BinaryPrimitives.ReadInt16LittleEndian(headerData);
             for (int i = 0; i < packetsWaitingForAck.Count; i++)

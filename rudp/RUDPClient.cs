@@ -144,7 +144,7 @@ public class RUDPClient
 		{
 			//Send handshake packet
 			Span<byte> handshakePacket = stackalloc byte[9];
-			handshakePacket[0] = RUDPConstants.PacketType.HANDSHAKE;
+			handshakePacket[0] = (byte)RUDPConstants.PacketType.HANDSHAKE;
 			BinaryPrimitives.WriteInt32LittleEndian(handshakePacket[1..], RUDPConstants.VERSION_MAJOR);
 			BinaryPrimitives.WriteInt32LittleEndian(handshakePacket[5..], RUDPConstants.VERSION_MINOR);
 			SendRaw(handshakePacket);
@@ -156,7 +156,7 @@ public class RUDPClient
 			Span<byte> handshakeResponse = data;
 
 			//Handle handshake response packet
-			if (data.Length < 2 || data[0] != RUDPConstants.PacketType.HANDSHAKE)
+			if (data.Length < 2 || data[0] != (byte)RUDPConstants.PacketType.HANDSHAKE)
 			{
 				state = ConnectionState.STATE_DISCONNECTED;
 				throw new IOException("Failed to connect: Invalid handshake response");
@@ -194,7 +194,7 @@ public class RUDPClient
 		int reasonByteCount = Encoding.UTF8.GetByteCount(reason);
 
 		byte[] packet = new byte[1 + reasonByteCount];
-		packet[0] = RUDPConstants.PacketType.DISCONNECT;
+		packet[0] = (byte)RUDPConstants.PacketType.DISCONNECT;
 		Encoding.UTF8.GetBytes(reason, 0, reason.Length, packet, 1);
 		SendRaw(packet.AsSpan());
 
@@ -298,7 +298,7 @@ public class RUDPClient
         };
     }
 
-	private readonly byte[] pingBuffer = new byte[sizeof(byte) + sizeof(long) + sizeof(int)] { RUDPConstants.PacketType.PING, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+	private readonly byte[] pingBuffer = new byte[sizeof(byte) + sizeof(long) + sizeof(int)] { (byte)RUDPConstants.PacketType.PING, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	private void TickPing()
 	{
 		long currentTime = NetUtils.GetTimeMilliseconds();
@@ -370,7 +370,7 @@ public class RUDPClient
 	{
 		int packetId = data[0];
 		ReadOnlySpan<byte> payload = data[1..];
-		if (packetId == RUDPConstants.PacketType.PING)
+		if (packetId == (byte)RUDPConstants.PacketType.PING)
 		{
 			if (type == ClientType.SERVER_CHILD)
 			{
@@ -387,7 +387,7 @@ public class RUDPClient
 				}
 			}
 		}
-		else if (packetId == RUDPConstants.PacketType.DISCONNECT)
+		else if (packetId == (byte)RUDPConstants.PacketType.DISCONNECT)
 		{
 			if (type == ClientType.NORMAL_CLIENT)
 				Disconnected(Encoding.UTF8.GetString(payload));
