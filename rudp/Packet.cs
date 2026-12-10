@@ -13,7 +13,7 @@ public struct Packet : IDisposable
     internal int LayerHeaderPointer { get; private set; }
     internal int PayloadPointer { get; private set; }
     internal readonly int UsedLayerHeaderSize => Math.Abs(originalLayerHeaderPointer - LayerHeaderPointer);
-    private RUDPClient Client { get; init; }
+    public RUDPClient Client { get; init; }
     private bool isOutgoing;
     private bool hasRentedBuffer;
     private Action<byte[], bool>? onDispose;
@@ -124,7 +124,7 @@ public struct Packet : IDisposable
         return span;
     }
 
-    public void ResetWritePointer()
+    public void ResetHeaderWritePointer()
     {
         if (!isOutgoing)
             throw new InvalidOperationException("Cannot reset write pointer on an incoming packet.");
@@ -140,6 +140,7 @@ public struct Packet : IDisposable
             throw new InvalidOperationException("Payload is too large.");
 
         payload.CopyTo(data.AsSpan(RUDPConstants.ROOT_HEADER_SIZE + allocatedLayerHeaderSize));
+        PayloadPointer = payload.Length;
     }
 
     public void Dispose()
