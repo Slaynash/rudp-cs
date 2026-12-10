@@ -11,7 +11,7 @@ public abstract class ProtocolLayerBase
     protected internal abstract int HeaderDataSize { get; }
     protected internal int HeaderDataSizeIncludingParents => (parentLayer?.HeaderDataSizeIncludingParents ?? 0) + HeaderDataSize;
     protected internal int MaxPayloadMTUWorseCase { get; private set; }
-    protected internal virtual int ComputeMaxPayloadMTUWorseCase() => (parentLayer?.MaxPayloadMTUWorseCase ?? RUDPConstants.ROOT_HEADER_SIZE) - HeaderDataSize;
+    protected internal virtual int ComputeMaxPayloadMTUWorseCase() => (parentLayer?.MaxPayloadMTUWorseCase ?? (RUDPConstants.MTU - RUDPConstants.ROOT_HEADER_SIZE)) - HeaderDataSize;
     protected internal virtual ProtocolLayerBase? DefaultChildLayer => defaultChildLayer ??= InstantiateChildLayer();
     protected internal virtual ProtocolLayerBase? GetChildUnfilteredProtocolLayerFor(byte packetId) => DefaultChildLayer;
 
